@@ -86,3 +86,4 @@ desktop.ini
 # Local environment folder
 /kalam/
 **/pyvenv.cfg
+requirements-lock-wsl.txt
