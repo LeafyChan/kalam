@@ -1,0 +1,88 @@
+web/vendor/
+# Models and large binaries (list them in models/README.md instead)
+models/*
+!models/README.md
+!models/.gitignore
+*.bin
+*.onnx
+*.pt
+*.pth
+*.safetensors
+*.gguf
+*.ckpt
+*.nemo
+*.tflite
+
+# Downloaded vendor files (regenerate with scripts/fetch_katex.py)
+web/vendor/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+.coverage
+htmlcov/
+
+# Node / front end
+node_modules/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Secrets and tokens
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.huggingface/
+hf_token*
+*token*.txt
+
+# Caches (Hugging Face, datasets, downloads)
+.cache/
+**/.cache/
+
+# Evaluation data and outputs
+eval/audio/
+eval/data/
+eval/results/
+*.wav
+*.flac
+*.mp3
+*.ogg
+*.m4a
+
+# Logs and cluster output
+*.log
+*.out
+*.err
+scripts/slurm/outputs/*
+!scripts/slurm/outputs/.gitkeep
+
+# Jupyter
+.ipynb_checkpoints/
+
+# App user data (student work stays local)
+data/
+*.kalam.json
+
+# OS and editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*~
+# Local environment folder
+/kalam/
+**/pyvenv.cfg

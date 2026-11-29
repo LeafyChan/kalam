@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>KALAM speech slice</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<style>
+:root{--bg:#fff;--fg:#111;--ac:#0a58ca}
+@media (prefers-color-scheme:dark){:root{--bg:#111;--fg:#f5f5f5;--ac:#6ea8fe}}
+body{background:var(--bg);color:var(--fg);font:20px system-ui;max-width:800px;margin:2rem auto;padding:0 1rem}
+#talk{width:100%;padding:2rem;font-size:1.6rem;border:3px solid var(--ac);background:none;color:var(--fg);border-radius:12px}
+#talk.on{background:var(--ac);color:var(--bg)}
+.c{border:2px solid var(--ac);border-radius:8px;padding:1rem;margin:1rem 0;font-size:1.6rem}
+small{opacity:.85}
+</style></head><body>
+<h1>KALAM speech slice</h1>
+<p>Independent mode: no hints, no solving, no correctness checking.</p>
+<button id="talk" aria-label="Hold to talk. The space bar also works.">Hold to talk (Space)</button>
+<p id="status" role="status" aria-live="polite">Connecting…</p>
+<p>Heard: <b id="heard"></b></p>
+<div id="out" aria-live="polite"></div>
+<p><small id="ms"></small></p>
+<script src="vendor/katex/katex.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const ws = new WebSocket(`ws://${location.host}/ws`);
+let ctx, src, proc, stream, live = false, cands = [];
+const say = t => { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); };
+const cue = f => { const c = new AudioContext(), o = c.createOscillator(); o.frequency.value = f;
+  o.connect(c.destination); o.start(); o.stop(c.currentTime + 0.12); setTimeout(() => c.close(), 400); };
+
+async function start() {
+  if (live) return;
+  live = true; $("talk").classList.add("on"); $("status").textContent = "Listening…";
+  stream ||= await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false } });
+  if (!live) return;
+  ctx = new AudioContext({ sampleRate: 16000 });
+  src = ctx.createMediaStreamSource(stream);
+  proc = ctx.createScriptProcessor(4096, 1, 1);
+  proc.onaudioprocess = e => ws.send(new Float32Array(e.inputBuffer.getChannelData(0)).buffer);
+  src.connect(proc); proc.connect(ctx.destination);
+}
+function stop() {
+  if (!live) return;
+  live = false; $("talk").classList.remove("on");
+  if (proc) { proc.disconnect(); src.disconnect(); ctx.close(); proc = null; }
+  ws.send("end"); $("status").textContent = "Transcribing…";
+}
+function choose(i) {
+  if (cands.length < 2 || !cands[i]) return;
+  cands = [cands[i]]; show(); say("Option selected. " + cands[0].say);
+}
+function show() {
+  $("out").innerHTML = "";
+  cands.forEach((c, k) => {
+    const d = document.createElement("div"); d.className = "c";
+    const l = document.createElement("small");
+    l.textContent = cands.length > 1 ? `Option ${k + 1}: ${c.say}` : c.say;
+    const m = document.createElement("div");
+    katex.render(c.latex, m, { throwOnError: false });
+    d.append(l, m); $("out").append(d);
+  });
+}
+ws.onopen = () => $("status").textContent = "Ready. Hold Space and speak.";
+ws.onclose = () => $("status").textContent = "Disconnected from server.";
+ws.onmessage = ev => {
+  const r = JSON.parse(ev.data);
+  $("heard").textContent = r.transcript || "";
+  if (r.ms) $("ms").textContent = `Server time: speech recognition ${r.ms.asr} ms, parse ${r.ms.parse} ms (${r.device})`;
+  if (r.error) {
+    $("status").textContent = r.error; cue(220);
+    say(r.error === "too short" ? "I did not hear anything." : "I could not understand that. Please try again.");
+    return;
+  }
+  cands = r.candidates; show(); cue(660); $("status").textContent = "Done.";
+  say(cands.length > 1
+    ? "Two readings. " + cands.map((c, k) => `Option ${k + 1}: ${c.say}`).join(". ") + ". Press 1 or 2."
+    : cands[0].say);
+};
+$("talk").addEventListener("mousedown", start);
+$("talk").addEventListener("mouseup", stop);
+$("talk").addEventListener("mouseleave", stop);
+$("talk").addEventListener("touchstart", e => { e.preventDefault(); start(); });
+$("talk").addEventListener("touchend", e => { e.preventDefault(); stop(); });
+addEventListener("keydown", e => {
+  if (e.code === "Space") { e.preventDefault(); if (!e.repeat) start(); }
+  if (e.key === "1") choose(0);
+  if (e.key === "2") choose(1);
+});
+addEventListener("keyup", e => { if (e.code === "Space") { e.preventDefault(); stop(); } });
+</script></body></html>
