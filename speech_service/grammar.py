@@ -175,10 +175,16 @@ def side(tk):
         else:
             dens.append((atom(right[:k]), tail_terms(right[k:])))  # a/b + rest
             dens.append((sum_(right), []))                        # a/(b + rest)
-    j = max((k for k, w in enumerate(left) if k > 0 and w in OPS), default=0)
+    powered = whole_power(left)  # the numerator may itself be "... whole to the power E"
+    numerators = powered or [sum_(left)]
+    j = 0 if powered else max((k for k, w in enumerate(left) if k > 0 and w in OPS), default=0)
     out = []
     for den, tail in dens:
-        out.append(chain(["Divide", sum_(left), den], tail))
+        for num in numerators:
+            out.append(chain(["Divide", num, den], tail))
+            # without a second "whole", the division may belong to the exponent
+            if powered and not whole and num[0] == "Power":
+                out.append(chain(["Power", num[1], ["Divide", num[2], den]], tail))
         if not whole and j:  # only the last term of the left sits over the denominator
             op = "Add" if left[j] == "plus" else "Subtract"
             out.append(chain([op, sum_(left[:j]), ["Divide", atom(left[j + 1:]), den]], tail))
