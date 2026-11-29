@@ -1,0 +1,184 @@
+import type { Legacy, MNode, NodeId } from "./types";
+import { TYPES } from "./schema";
+import { IdGen, describePath, find, fromLegacy, replaceNode, resolvePath } from "./tree";
+import { say } from "./say";
+
+export interface Snapshot {
+  root: MNode | null;
+  selection: NodeId | null;
+}
+export interface State extends Snapshot {
+  undo: Snapshot[];
+  redo: Snapshot[];
+  nextId: number;
+}
+export const emptyState = (): State => ({ root: null, selection: null, undo: [], redo: [], nextId: 1 });
+
+export interface Target {
+  id?: NodeId;
+  path?: string[];
+}
+
+export type Command =
+  | { action: "dictate_expression"; tree: Legacy }
+  | { action: "select"; target: Target }
+  | { action: "move"; direction: "next" | "previous" | "into" | "up" }
+  | { action: "replace"; target?: Target; value: Legacy }
+  | { action: "insert"; value: Legacy }
+  | { action: "delete"; target?: Target; confirmed?: boolean }
+  | { action: "undo" }
+  | { action: "redo" }
+  | { action: "where_am_i" }
+  | { action: "read"; detail?: "overview" | "detail" };
+
+export interface Result {
+  state: State;
+  say: string;
+  ok: boolean;
+  needsConfirm?: boolean;
+}
+
+const fail = (state: State, msg: string, extra: Partial<Result> = {}): Result => ({
+  state,
+  say: msg,
+  ok: false,
+  ...extra,
+});
+
+function commit(s: State, root: MNode | null, selection: NodeId | null, nextId: number): State {
+  return {
+    root,
+    selection,
+    nextId,
+    undo: [...s.undo, { root: s.root, selection: s.selection }],
+    redo: [],
+  };
+}
+
+function resolve(s: State, t?: Target): MNode | null {
+  if (!s.root) return null;
+  if (!t) return s.selection ? find(s.root, s.selection)?.node ?? null : null;
+  if (t.id) return find(s.root, t.id)?.node ?? null;
+  if (t.path) return resolvePath(s.root, t.path);
+  return null;
+}
+
+function announce(root: MNode, node: MNode): string {
+  return `${describePath(root, node.id)}: ${say(node)}`;
+}
+
+export function apply(state: State, cmd: Command): Result {
+  switch (cmd.action) {
+    case "dictate_expression": {
+      const gen = new IdGen(state.nextId);
+      const root = fromLegacy(cmd.tree, gen);
+      return { state: commit(state, root, root.id, gen.next), say: `Entered: ${say(root)}`, ok: true };
+    }
+
+    case "select": {
+      const t = resolve(state, cmd.target);
+      if (!t || !state.root) return fail(state, "I could not find that part.");
+      return { state: { ...state, selection: t.id }, say: announce(state.root, t), ok: true };
+    }
+
+    case "move": {
+      if (!state.root || !state.selection) return fail(state, "Nothing is selected.");
+      const f = find(state.root, state.selection);
+      if (!f) return fail(state, "Nothing is selected.");
+      let target: MNode | undefined;
+      if (cmd.direction === "into") target = f.node.children[0];
+      else if (cmd.direction === "up") target = f.parent ?? undefined;
+      else if (f.parent) target = f.parent.children[f.index + (cmd.direction === "next" ? 1 : -1)];
+      if (!target) {
+        const msg = { into: "There is nothing inside.", up: "Already at the top.", next: "There is no next part.", previous: "There is no previous part." }[cmd.direction];
+        return fail(state, msg);
+      }
+      return { state: { ...state, selection: target.id }, say: announce(state.root, target), ok: true };
+    }
+
+    case "replace": {
+      const t = resolve(state, cmd.target);
+      if (!t || !state.root) return fail(state, "I could not find that part.");
+      const gen = new IdGen(state.nextId);
+      const next: MNode = { ...fromLegacy(cmd.value, gen), id: t.id }; // keeps the target's ID
+      const root = replaceNode(state.root, t.id, next);
+      return {
+        state: commit(state, root, t.id, gen.next),
+        say: `Changed ${describePath(root, t.id)} to ${say(next)}.`,
+        ok: true,
+      };
+    }
+
+    case "insert": {
+      if (!state.root || !state.selection) return fail(state, "Select a term first.");
+      const f = find(state.root, state.selection);
+      if (!f || !f.parent || !TYPES[f.parent.type]?.variadic) {
+        return fail(state, "Select a term of a sum or product first.");
+      }
+      const gen = new IdGen(state.nextId);
+      const fresh = fromLegacy(cmd.value, gen);
+      const kids = [...f.parent.children];
+      kids.splice(f.index + 1, 0, fresh);
+      const root = replaceNode(state.root, f.parent.id, { ...f.parent, children: kids });
+      return { state: commit(state, root, fresh.id, gen.next), say: `Inserted ${say(fresh)}.`, ok: true };
+    }
+
+    case "delete": {
+      const t = resolve(state, cmd.target);
+      if (!t || !state.root) return fail(state, "I could not find that part.");
+      const f = find(state.root, t.id)!;
+      if (!f.parent) return fail(state, "I cannot delete the whole line. Replace it instead.");
+      if (!TYPES[f.parent.type]?.variadic) {
+        return fail(state, `A ${f.parent.type} needs its ${describePath(state.root, t.id).split(" of ")[0]}. Replace it instead.`);
+      }
+      if (!cmd.confirmed) {
+        return fail(state, `Delete ${say(t)}? Please confirm.`, { needsConfirm: true });
+      }
+      const kids = f.parent.children.filter((c) => c.id !== t.id);
+      let root: MNode;
+      let selection: NodeId;
+      if (kids.length === 1) {
+        root = replaceNode(state.root, f.parent.id, kids[0]); // parent collapses to the remaining child
+        selection = kids[0].id;
+      } else {
+        root = replaceNode(state.root, f.parent.id, { ...f.parent, children: kids });
+        selection = f.parent.id;
+      }
+      return { state: commit(state, root, selection, state.nextId), say: `Deleted ${say(t)}.`, ok: true };
+    }
+
+    case "undo": {
+      const prev = state.undo[state.undo.length - 1];
+      if (!prev) return fail(state, "Nothing to undo.");
+      const s: State = {
+        ...prev,
+        nextId: state.nextId,
+        undo: state.undo.slice(0, -1),
+        redo: [...state.redo, { root: state.root, selection: state.selection }],
+      };
+      return { state: s, say: "Undone.", ok: true };
+    }
+
+    case "redo": {
+      const nxt = state.redo[state.redo.length - 1];
+      if (!nxt) return fail(state, "Nothing to redo.");
+      const s: State = {
+        ...nxt,
+        nextId: state.nextId,
+        redo: state.redo.slice(0, -1),
+        undo: [...state.undo, { root: state.root, selection: state.selection }],
+      };
+      return { state: s, say: "Redone.", ok: true };
+    }
+
+    case "where_am_i":
+    case "read": {
+      if (!state.root) return fail(state, "The line is empty.");
+      const sel = resolve(state) ?? state.root;
+      if (cmd.action === "read" && cmd.detail !== "detail") {
+        return { state, say: say(state.root), ok: true };
+      }
+      return { state, say: announce(state.root, sel), ok: true };
+    }
+  }
+}
