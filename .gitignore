@@ -87,3 +87,9 @@ desktop.ini
 /kalam/
 **/pyvenv.cfg
 requirements-lock-wsl.txt
+web/engine.js
+kalam/
+*.tar.gz
+*.zip
+file-list.txt
+models/*.bin

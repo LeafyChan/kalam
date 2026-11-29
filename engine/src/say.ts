@@ -1,7 +1,13 @@
 import type { MNode } from "./types";
 
+const hasLog = (n: MNode): boolean => n.type === "log" || n.children.some(hasLog);
+
+// Say where a compound part ends, so two readings do not sound alike.
+const grouped = (n: MNode): string => (n.children.length ? `quantity ${say(n)}, end quantity,` : say(n));
+
 export function say(n: MNode): string {
   const s = n.children.map(say);
+  if (n.type === "log") return `log of ${grouped(n.children[0])}`;
   switch (n.type) {
     case "number":
     case "symbol":
@@ -16,6 +22,8 @@ export function say(n: MNode): string {
       return `fraction ${s[0]} over ${s[1]}`;
     case "power": {
       const e = n.children[1];
+      if (["log", "add", "subtract"].includes(n.children[0].type)) s[0] = grouped(n.children[0]);
+      if (hasLog(e)) s[1] = grouped(e);
       if (e.type === "number" && e.value === 2) return `${s[0]} squared`;
       if (e.type === "number" && e.value === 3) return `${s[0]} cubed`;
       return `${s[0]} to the power ${s[1]}`;

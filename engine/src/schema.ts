@@ -17,6 +17,7 @@ export const TYPES: Record<string, TypeDef> = {
   root: { slots: ["radicand"] },
   equals: { slots: ["left", "right"] },
   group: { slots: ["inner"] },
+  log: { slots: ["argument"] },
 };
 
 export function slotName(parent: MNode, index: number): string {

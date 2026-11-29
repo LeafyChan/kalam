@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>KALAM speech slice</title>
+<html lang="en"><head><meta charset="utf-8"><title>KALAM</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
 <style>
@@ -8,82 +8,160 @@
 body{background:var(--bg);color:var(--fg);font:20px system-ui;max-width:800px;margin:2rem auto;padding:0 1rem}
 #talk{width:100%;padding:2rem;font-size:1.6rem;border:3px solid var(--ac);background:none;color:var(--fg);border-radius:12px}
 #talk.on{background:var(--ac);color:var(--bg)}
-.c{border:2px solid var(--ac);border-radius:8px;padding:1rem;margin:1rem 0;font-size:1.6rem}
+.line{border:2px solid transparent;border-radius:8px;padding:.6rem 1rem;margin:.5rem 0;font-size:1.5rem}
+.line.cur{border-color:var(--ac)}
+#typed{width:100%;font-size:1rem;padding:.5rem;box-sizing:border-box;background:var(--bg);color:var(--fg);border:1px solid var(--ac)}
 small{opacity:.85}
 </style></head><body>
-<h1>KALAM speech slice</h1>
+<h1>KALAM</h1>
 <p>Independent mode: no hints, no solving, no correctness checking.</p>
 <button id="talk" aria-label="Hold to talk. The space bar also works.">Hold to talk (Space)</button>
 <p id="status" role="status" aria-live="polite">Connecting…</p>
 <p>Heard: <b id="heard"></b></p>
-<div id="out" aria-live="polite"></div>
+<div id="lines" aria-label="Notebook lines"></div>
+<p>Position: <b id="where"></b></p>
+<div id="options" aria-live="polite"></div>
 <p><small id="ms"></small></p>
+<label>Typed input (testing without the microphone, press Enter):
+  <input id="typed" autocomplete="off"></label>
 <script src="vendor/katex/katex.min.js"></script>
+<script src="engine.js"></script>
 <script>
+const E = KalamEngine;
 const $ = id => document.getElementById(id);
 const ws = new WebSocket(`ws://${location.host}/ws`);
-let ctx, src, proc, stream, live = false, cands = [];
-const say = t => { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); };
-const cue = f => { const c = new AudioContext(), o = c.createOscillator(); o.frequency.value = f;
-  o.connect(c.destination); o.start(); o.stop(c.currentTime + 0.12); setTimeout(() => c.close(), 400); };
+let nb = E.emptyNotebook(), options = null, confirmCmd = null;
+let ctx, src, proc, stream, live = false, sending = false;
+
+function tone(fs) {
+  const c = new AudioContext(); let t = c.currentTime;
+  fs.forEach(f => { const o = c.createOscillator(); o.frequency.value = f; o.connect(c.destination);
+    o.start(t); o.stop(t + 0.12); t += 0.14; });
+  setTimeout(() => c.close(), 1000);
+}
+const good = () => tone([523, 784]);   // rising: it worked
+const bad = () => tone([260, 180]);    // falling: it did not
+const speak = t => { $("status").textContent = t; speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); };
+const fail = msg => { bad(); speak(msg); };
+
+function save() {
+  try { localStorage.setItem("kalam.notes", JSON.stringify(nb.lines.map(l => ({ root: l.root, nextId: l.nextId })))); } catch {}
+}
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem("kalam.notes") || "null");
+    if (s && s.length) {
+      nb = { lines: s.map(l => ({ ...E.emptyState(), root: l.root, nextId: l.nextId })), current: 0, undo: [], redo: [] };
+      return s.length;
+    }
+  } catch {}
+  return 0;
+}
+
+function render() {
+  const box = $("lines"); box.innerHTML = "";
+  nb.lines.forEach((l, i) => {
+    const d = document.createElement("div");
+    d.className = "line" + (i === nb.current ? " cur" : "");
+    d.setAttribute("aria-label", `Line ${i + 1}` + (i === nb.current ? ", current" : ""));
+    const n = document.createElement("small"); n.textContent = `Line ${i + 1}`;
+    const m = document.createElement("div");
+    if (l.root) katex.render(E.toLatex(l.root, i === nb.current ? l.selection : null), m, { throwOnError: false });
+    else m.textContent = "(empty)";
+    d.append(n, m); box.append(d);
+  });
+  $("where").textContent = E.applyNb(nb, { action: "where_am_i" }).say;
+}
+function run(cmd) {
+  const r = E.applyNb(nb, cmd);
+  nb = r.nb;
+  confirmCmd = r.needsConfirm ? cmd : null;
+  render(); if (r.ok) save();
+  (r.ok || r.needsConfirm) ? good() : bad();
+  speak(r.say);
+}
+function choose(i) {
+  if (!options || !options[i]) return fail("There is nothing to choose.");
+  const c = options[i].command; options = null; $("options").textContent = "";
+  run(c);
+}
+function handle(r) {
+  $("heard").textContent = r.transcript || "";
+  if (r.ms) $("ms").textContent = `Server time: recognition ${r.ms.asr} ms, parse ${r.ms.parse} ms (${r.device})`;
+  if (r.error) {
+    if (r.error === "too short" || r.error === "empty") return fail("I did not hear any words. Please try again.");
+    return fail(r.error.startsWith("I did not") ? r.error : "I heard: " + (r.transcript || "nothing") + ". I could not understand that. Please try again.");
+  }
+  if (r.refuse) return fail(r.refuse);
+  const cs = r.candidates, a = cs[0].command.action;
+  if (a === "choose") return choose(cs[0].command.index);
+  options = null; $("options").textContent = "";
+  if (a === "confirm") {
+    if (!confirmCmd) return fail("There is nothing to confirm.");
+    const c = { ...confirmCmd, confirmed: true }; confirmCmd = null; return run(c);
+  }
+  if (a === "cancel") { confirmCmd = null; return speak("Cancelled."); }
+  if (cs.length > 1) {
+    options = cs;
+    $("options").textContent = cs.map((c, k) => `Option ${k + 1}: ${c.label}`).join(" | ");
+    good();
+    return speak(cs.length + " readings. " + cs.map((c, k) => `Option ${k + 1}: ${c.label}`).join(". ") + ". Say the option number, or press its number key.");
+  }
+  run(cs[0].command);
+}
 
 async function start() {
   if (live) return;
-  live = true; $("talk").classList.add("on"); $("status").textContent = "Listening…";
-  stream ||= await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false } });
-  if (!live) return;
-  ctx = new AudioContext({ sampleRate: 16000 });
-  src = ctx.createMediaStreamSource(stream);
-  proc = ctx.createScriptProcessor(4096, 1, 1);
-  proc.onaudioprocess = e => ws.send(new Float32Array(e.inputBuffer.getChannelData(0)).buffer);
-  src.connect(proc); proc.connect(ctx.destination);
+  live = true; sending = true; $("talk").classList.add("on"); $("status").textContent = "Listening…";
+  try {
+    stream ||= await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false } });
+  } catch {
+    live = false; sending = false; $("talk").classList.remove("on");
+    return fail("I cannot use the microphone. Please allow microphone access.");
+  }
+  if (!ctx) {
+    ctx = new AudioContext({ sampleRate: 16000 });
+    src = ctx.createMediaStreamSource(stream);
+    proc = ctx.createScriptProcessor(4096, 1, 1);
+    proc.onaudioprocess = e => { if (sending) ws.send(new Float32Array(e.inputBuffer.getChannelData(0)).buffer); };
+    src.connect(proc); proc.connect(ctx.destination);
+  }
 }
 function stop() {
   if (!live) return;
-  live = false; $("talk").classList.remove("on");
-  if (proc) { proc.disconnect(); src.disconnect(); ctx.close(); proc = null; }
-  ws.send("end"); $("status").textContent = "Transcribing…";
+  live = false; $("talk").classList.remove("on"); $("status").textContent = "Transcribing…";
+  setTimeout(() => { sending = false; ws.send("end"); }, 300);
 }
-function choose(i) {
-  if (cands.length < 2 || !cands[i]) return;
-  cands = [cands[i]]; show(); say("Option selected. " + cands[0].say);
-}
-function show() {
-  $("out").innerHTML = "";
-  cands.forEach((c, k) => {
-    const d = document.createElement("div"); d.className = "c";
-    const l = document.createElement("small");
-    l.textContent = cands.length > 1 ? `Option ${k + 1}: ${c.say}` : c.say;
-    const m = document.createElement("div");
-    katex.render(c.latex, m, { throwOnError: false });
-    d.append(l, m); $("out").append(d);
-  });
-}
-ws.onopen = () => $("status").textContent = "Ready. Hold Space and speak.";
-ws.onclose = () => $("status").textContent = "Disconnected from server.";
-ws.onmessage = ev => {
-  const r = JSON.parse(ev.data);
-  $("heard").textContent = r.transcript || "";
-  if (r.ms) $("ms").textContent = `Server time: speech recognition ${r.ms.asr} ms, parse ${r.ms.parse} ms (${r.device})`;
-  if (r.error) {
-    $("status").textContent = r.error; cue(220);
-    say(r.error === "too short" ? "I did not hear anything." : "I could not understand that. Please try again.");
-    return;
-  }
-  cands = r.candidates; show(); cue(660); $("status").textContent = "Done.";
-  say(cands.length > 1
-    ? "Two readings. " + cands.map((c, k) => `Option ${k + 1}: ${c.say}`).join(". ") + ". Press 1 or 2."
-    : cands[0].say);
+const restored = load();
+ws.onopen = () => {
+  render();
+  $("status").textContent = restored ? `Ready. Restored ${restored} saved line${restored > 1 ? "s" : ""}. Hold Space and speak.` : "Ready. Hold Space and speak.";
 };
+ws.onclose = () => fail("Lost connection to the speech server.");
+ws.onmessage = ev => handle(JSON.parse(ev.data));
 $("talk").addEventListener("mousedown", start);
 $("talk").addEventListener("mouseup", stop);
 $("talk").addEventListener("mouseleave", stop);
 $("talk").addEventListener("touchstart", e => { e.preventDefault(); start(); });
 $("talk").addEventListener("touchend", e => { e.preventDefault(); stop(); });
+$("typed").addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.value.trim()) { ws.send("say:" + e.target.value); e.target.value = ""; }
+});
 addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
   if (e.code === "Space") { e.preventDefault(); if (!e.repeat) start(); }
+  if (e.key === "Backspace") {  // press once to ask, again to confirm
+    e.preventDefault();
+    if (!e.repeat) {
+      if (confirmCmd) { const c = { ...confirmCmd, confirmed: true }; confirmCmd = null; run(c); }
+      else run({ action: "delete" });
+    }
+  }
+  if (e.key === "Escape" && confirmCmd) { confirmCmd = null; speak("Cancelled."); }
   if (e.key === "1") choose(0);
   if (e.key === "2") choose(1);
+  if (e.key === "3") choose(2);
+  if (e.key === "4") choose(3);
 });
-addEventListener("keyup", e => { if (e.code === "Space") { e.preventDefault(); stop(); } });
+addEventListener("keyup", e => { if (e.target.tagName !== "INPUT" && e.code === "Space") { e.preventDefault(); stop(); } });
 </script></body></html>

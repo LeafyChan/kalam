@@ -1,6 +1,6 @@
 import type { Legacy, MNode, NodeId } from "./types";
 import { TYPES } from "./schema";
-import { IdGen, describePath, find, fromLegacy, replaceNode, resolvePath } from "./tree";
+import { IdGen, describePath, find, findLoose, fromLegacy, replaceNode, resolvePath } from "./tree";
 import { say } from "./say";
 
 export interface Snapshot {
@@ -17,6 +17,7 @@ export const emptyState = (): State => ({ root: null, selection: null, undo: [],
 export interface Target {
   id?: NodeId;
   path?: string[];
+  loose?: string[]; // spoken parts, outermost first
 }
 
 export type Command =
@@ -59,6 +60,10 @@ function resolve(s: State, t?: Target): MNode | null {
   if (!s.root) return null;
   if (!t) return s.selection ? find(s.root, s.selection)?.node ?? null : null;
   if (t.id) return find(s.root, t.id)?.node ?? null;
+  if (t.loose) {
+    const m = findLoose(s.root, t.loose);
+    return m.length === 1 ? m[0] : null;
+  }
   if (t.path) return resolvePath(s.root, t.path);
   return null;
 }
@@ -77,7 +82,7 @@ export function apply(state: State, cmd: Command): Result {
 
     case "select": {
       const t = resolve(state, cmd.target);
-      if (!t || !state.root) return fail(state, "I could not find that part.");
+      if (!t || !state.root) return fail(state, missing(state, cmd.target));
       return { state: { ...state, selection: t.id }, say: announce(state.root, t), ok: true };
     }
 
@@ -98,7 +103,7 @@ export function apply(state: State, cmd: Command): Result {
 
     case "replace": {
       const t = resolve(state, cmd.target);
-      if (!t || !state.root) return fail(state, "I could not find that part.");
+      if (!t || !state.root) return fail(state, missing(state, cmd.target));
       const gen = new IdGen(state.nextId);
       const next: MNode = { ...fromLegacy(cmd.value, gen), id: t.id }; // keeps the target's ID
       const root = replaceNode(state.root, t.id, next);
@@ -125,7 +130,7 @@ export function apply(state: State, cmd: Command): Result {
 
     case "delete": {
       const t = resolve(state, cmd.target);
-      if (!t || !state.root) return fail(state, "I could not find that part.");
+      if (!t || !state.root) return fail(state, missing(state, cmd.target));
       const f = find(state.root, t.id)!;
       if (!f.parent) return fail(state, "I cannot delete the whole line. Replace it instead.");
       if (!TYPES[f.parent.type]?.variadic) {
@@ -181,4 +186,11 @@ export function apply(state: State, cmd: Command): Result {
       return { state, say: announce(state.root, sel), ok: true };
     }
   }
+}
+function missing(s: State, t?: Target): string {
+  if (s.root && t?.loose) {
+    const n = findLoose(s.root, t.loose).length;
+    if (n > 1) return `That matches ${n} parts. Please say which one, for example by naming the term or side.`;
+  }
+  return "I could not find that part.";
 }
