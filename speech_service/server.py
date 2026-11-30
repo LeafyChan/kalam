@@ -2,13 +2,19 @@ import asyncio, os, time
 from functools import lru_cache
 from threading import Lock
 from pathlib import Path
+from typing import Literal
 import numpy as np
-from fastapi import FastAPI, WebSocket, Body
+from fastapi import FastAPI, HTTPException, WebSocket, Body
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from speech_service.grammar import interpret
 from speech_service.classroom import router as classroom
 from speech_service.commands import interpret_any
+from speech_service.llm import explain_question, load_env
 from speech_service import stt_groq
+
+load_env()
 
 ROOT = Path(__file__).resolve().parent.parent
 small_model = ROOT / "models/whisper-small"
@@ -46,6 +52,21 @@ def expression(text: str = Body(embed=True, min_length=1, max_length=1200)):
     return interpret(text)
 
 
+class ExplainRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=16000)
+    request: str = Field(default="", max_length=400)
+    mode: Literal["assessment", "notebook"] = "assessment"
+
+
+@app.post("/api/explain")
+def explain(body: ExplainRequest):
+    try:
+        text = explain_question(body.question, body.request, body.mode)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc))
+    return {"explanation": text}
+
+
 def asr(audio):
     if os.environ.get("KALAM_STT") == "groq":
         try:
@@ -54,7 +75,8 @@ def asr(audio):
             print("Groq speech failed, using local:", type(error).__name__, getattr(error, "code", ""))
     with model_lock:
         model, used = load()
-    segs, _ = model.transcribe(audio, language="en", beam_size=1)
+    segs, _ = model.transcribe(audio, language="en", beam_size=1,
+                               initial_prompt=stt_groq.PROMPT, condition_on_previous_text=False)
     return " ".join(s.text.strip() for s in segs), used
 
 
@@ -93,6 +115,12 @@ async def ws(sock: WebSocket):
             out = interpret_any(heard)
             out.update(transcript=heard, device="typed", ms={"asr": 0, "parse": 0})
             await sock.send_json(out)
+
+
+@app.get("/notebook.html")
+@app.get("/legacy-notebook.html")
+def redirect_removed_notebooks():
+    return RedirectResponse(url="/", status_code=302)
 
 
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")

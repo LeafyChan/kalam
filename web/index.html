@@ -6,8 +6,7 @@
 </head><body>
   <a class="skip" href="#class-main">Skip to classroom</a>
   <header><div class="brand"><span class="book-icon" aria-hidden="true"></span>Kalam</div>
-    <div class="header-links"><a href="notebook.html">Personal notebook</a>
-      <span id="account"></span><button id="logout" hidden>Sign out</button></div></header>
+    <div class="header-links"><span id="account"></span><button id="logout" hidden>Sign out</button></div></header>
   <main id="class-main" tabindex="-1">
     <section id="auth" class="sheet narrow" hidden>
       <p class="context">Classroom</p><h1 id="auth-title">Sign in</h1>
@@ -138,25 +137,51 @@
       <p>Say “list classrooms”, “open classroom one”, “list assessments”, or “read my grades”.</p>
       <ol id="assignments" class="items"></ol><button data-cmd="refresh dashboard">Refresh dashboard</button>
     </section>
-    <section id="assessment" class="sheet" hidden>
-      <button data-cmd="back to dashboard">Back to dashboard</button>
-      <h1 id="work-title" tabindex="-1"></h1><p class="context" id="counter"></p><h2 id="question-text"></h2>
-      <div class="actions"><button data-cmd="repeat the question">Repeat the question</button>
-        <button id="previous" data-cmd="previous question">Previous question</button>
-        <button id="next-question" data-cmd="next question">Next question</button></div>
-      <h3>Your answer</h3><p id="cell-selection"></p><div id="answer"></div>
-      <section id="student-pdf" class="pdf-panel" aria-labelledby="student-pdf-title">
-        <h3 id="student-pdf-title">PDF attachment</h3>
-        <p id="pdf-state"></p>
-        <form id="upload-pdf-form">
-          <label>Attach a PDF (optional)<input id="student-pdf-file" type="file" accept=".pdf,application/pdf" required aria-describedby="pdf-hint"></label>
-          <p id="pdf-hint" class="hint">Up to 10 MB. Your teacher receives it when you submit.</p>
-          <div class="actions"><button>Attach PDF</button><button id="remove-pdf" type="button" hidden>Remove PDF</button></div>
-        </form>
-      </section>
-      <div id="edit-actions" class="actions"><button data-cmd="undo">Undo</button><button data-cmd="redo">Redo</button>
-        <button class="primary" data-cmd="submit assessment">Finish and submit to teacher</button></div>
-      <p id="result"></p>
+    <section id="assessment" class="rough-overlay" role="dialog" aria-modal="true" aria-labelledby="work-title" hidden>
+      <div class="rough-modal">
+        <div class="rough-header">
+          <div class="rough-header-top">
+            <button data-cmd="back to dashboard">← Back to dashboard</button>
+            <div class="rough-title-group">
+              <p class="context" id="counter"></p>
+              <h1 id="work-title" tabindex="-1"></h1>
+            </div>
+            <div id="edit-actions" class="actions rough-edit-actions">
+              <button data-cmd="next line">+ Next line</button>
+              <button data-cmd="undo">Undo</button>
+              <button data-cmd="redo">Redo</button>
+              <button class="primary" data-cmd="submit assessment">Finish and submit to teacher</button>
+            </div>
+          </div>
+          <div class="rough-toolbar">
+            <div class="actions">
+              <button data-cmd="repeat the question">Repeat the question</button>
+              <button data-cmd="explain the question">Explain the question</button>
+              <button id="previous" data-cmd="previous question">Previous question</button>
+              <button id="next-question" data-cmd="next question">Next question</button>
+            </div>
+            <p id="cell-selection" class="rough-cell-selection"></p>
+          </div>
+          <h2 id="question-text" class="sr-only"></h2>
+        </div>
+        <div class="rough-body">
+          <div id="answer"></div>
+          <p id="result" class="rough-result"></p>
+          <section id="student-pdf" class="pdf-panel rough-pdf-panel" aria-labelledby="student-pdf-title">
+            <h3 id="student-pdf-title">Assessment PDF</h3>
+            <p id="pdf-state"></p>
+            <div id="student-pdf-links" class="review-pdf-actions" hidden>
+              <a id="student-pdf-view" class="pdf-action-link" target="_blank" rel="noopener">View PDF</a>
+              <a id="student-pdf-download" class="pdf-action-link primary-link">Download PDF</a>
+            </div>
+            <form id="upload-pdf-form">
+              <label>Attach a PDF (optional)<input id="student-pdf-file" type="file" accept=".pdf,application/pdf" required aria-describedby="pdf-hint"></label>
+              <p id="pdf-hint" class="hint">Up to 10 MB. If none is attached, your rough-book notebook is automatically converted to a PDF when you submit.</p>
+              <div class="actions"><button>Attach PDF</button><button id="remove-pdf" type="button" hidden>Remove PDF</button></div>
+            </form>
+          </section>
+        </div>
+      </div>
     </section>
     <section id="review" class="sheet" hidden><button id="back-teacher">Back to classroom</button>
       <p class="context">Submitted work</p><h1 tabindex="-1" id="review-title"></h1><p id="author"></p>

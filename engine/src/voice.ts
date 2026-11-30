@@ -7,6 +7,7 @@ import { cellValue, compareMatrices, indexNumber, matrixOf, position, previousMa
 
 interface Candidate { tree: Legacy; say: string }
 type Parse = (text: string) => Promise<Candidate[]>;
+type Explain = (question: string, request: string) => Promise<string>;
 interface Choice { label: string; run: () => string | Promise<string> }
 const numbers = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const number = (s: string) => /^\d+$/.test(s) ? Number(s) : numbers.indexOf(s.toLowerCase());
@@ -36,10 +37,11 @@ function vertexNames(text: string) {
 
 export class VoiceEditor {
   choices: Choice[] = [];
+  pendingNewLine = false;
   private choicePrompt?: string;
   private comparison?: { before: MNode; after: MNode; lastCell?: MNode };
   constructor(public notebook: Notebook, private parse: Parse, private submit: () => void,
-    private assessment = false) {}
+    private assessment = false, private explain?: Explain) {}
   private offer(choices: Choice[], prompt?: string) {
     this.choices = choices;
     this.choicePrompt = prompt;
@@ -95,6 +97,7 @@ export class VoiceEditor {
     };
     let m: RegExpExecArray | null;
     if (/^copy (?:this |the )?matrix to (?:the )?next step$/.test(cmd)) {
+      this.pendingNewLine = false;
       const from = n.index + 1;
       n.copyLine();
       return `Copied step ${from} to step ${n.index + 1}. Dictate the new entries.`;
@@ -208,12 +211,18 @@ export class VoiceEditor {
       if (kind === "page") return n.open(n.data.book, locate(n.book.pages, name), 0);
       return n.open(n.data.book, n.data.page, locate(n.page.questions, name));
     }
-    if (cmd === "read question") return n.question.title;
+    const request = cmd.replace(/^(?:(?:can|could|would) you |please )+/, "").replace(/[, ]+please$/, "");
+    if (/^(?:(?:repeat|reread|read|say)(?: (?:(?:the |this |current )?question|it|that))?(?: again)?|what(?: is|'s) the question)$/.test(request))
+      return n.question.title;
+    if (/^(?:(?:explain|clarify|rephrase|break down|describe)(?: (?:(?:the |this |current )?question|it|that))?(?: to me| for me)?|help me understand(?: (?:the |this |current )?question)?|what (?:does (?:the |this |current )?question mean|is (?:(?:the |this |current )?question|it) asking))$/.test(request)) {
+      if (!this.explain) throw Error("Question explanations are not enabled in this view.");
+      return this.explain(n.question.title, text);
+    }
     if (/^save(?: (?:page|notebook|assignment))?$/.test(cmd)) return "Notebook saved in this browser.";
     if ((m = /^create (?:a )?matrix (.+)$/i.exec(text)))
-      return this.expression("matrix " + m[1], tree => n.math({ action: "dictate_expression", tree }));
+      return this.expression("matrix " + m[1], tree => { this.pendingNewLine = false; return n.math({ action: "dictate_expression", tree }); });
     if ((m = /^create (?:a )?(\w+?)(?:\s+by\s+|\s*[×x]\s*)(\w+) matrix$/i.exec(text)))
-      return this.expression(`matrix ${m[1]} by ${m[2]}`, tree => n.math({ action: "dictate_expression", tree }));
+      return this.expression(`matrix ${m[1]} by ${m[2]}`, tree => { this.pendingNewLine = false; return n.math({ action: "dictate_expression", tree }); });
     const matrix = matrixOf(n.line);
     if (matrix) {
       // A recognizer can deliver several short matrix commands in one turn.
@@ -237,8 +246,14 @@ export class VoiceEditor {
       this.submit();
       return "Downloaded " + n.book.title + " with all pages and working history. The file is ready to hand in.";
     }
-    if (cmd === "undo" || cmd === "redo") return n.travel(cmd);
+    if (cmd === "undo" || cmd === "redo") { this.pendingNewLine = false; return n.travel(cmd); }
+    if (/^(?:(?:go to|move to|start|add) (?:the |a )?)?(?:next|new) line$/i.test(cmd)) {
+      this.pendingNewLine = true;
+      const nextNum = n.index < 0 ? 1 : n.index + 2;
+      return `Moved to line ${nextNum}.`;
+    }
     if (cmd === "go to end" || cmd === "go to last line") {
+      this.pendingNewLine = false;
       n.focus(n.lines.at(-1));
       return n.readLine();
     }
@@ -251,6 +266,7 @@ export class VoiceEditor {
     if ((m = /^(?:go to|open) line (.+)$/i.exec(text))) {
       const line = n.lines[number(m[1]) - 1] ?? n.lines.find(l => same(l.label, m![1]));
       if (!line) throw Error("That line does not exist.");
+      this.pendingNewLine = false;
       n.focus(line);
       return n.readLine();
     }
@@ -260,12 +276,15 @@ export class VoiceEditor {
       return n.update({ label }, "Labelled line " + label);
     }
     if (/^copy (?:this )?line(?: to (?:the )?next line)?$/.test(cmd)) {
+      this.pendingNewLine = false;
       return n.copyLine();
     }
-    if (cmd === "delete line" && n.line) return this.offer([{ label: "Confirm", run: () => n.remove() }]);
+    if (cmd === "delete line" && n.line) return this.offer([{ label: "Confirm", run: () => { this.pendingNewLine = false; return n.remove(); } }]);
     if (cmd === "read line") return n.readLine();
-    if ((m = /^(?:add text|write text|add justification|dictate text)\s+(.+)$/is.exec(raw)))
+    if ((m = /^(?:add text|write text|add justification|dictate text)\s+(.+)$/is.exec(raw))) {
+      this.pendingNewLine = false;
       return n.append({ kind: "text", text: m[1] });
+    }
     if (n.line?.content.kind === "text" && (m = /^replace (.+?) with (.+)$/is.exec(raw) ?? /^delete passage (.+)$/is.exec(raw))) {
       const original = n.line.content.text;
       const start = original.toLowerCase().indexOf(m[1].toLowerCase());
@@ -274,8 +293,10 @@ export class VoiceEditor {
       const changed = original.slice(0, start) + (m[2] ?? "") + original.slice(start + m[1].length);
       return n.update({ content: { kind: "text", text: changed } }, m[2] ? "Replaced passage" : "Deleted passage");
     }
-    if ((m = /^(?:draw|create) (?:a )?triangle(?: (?:with vertices )?(.+))?$/i.exec(text)))
+    if ((m = /^(?:draw|create) (?:a )?triangle(?: (?:with vertices )?(.+))?$/i.exec(text))) {
+      this.pendingNewLine = false;
       return n.append({ kind: "triangle", vertices: vertexNames(m[1] ?? "A B C") });
+    }
     if (n.line?.content.kind === "triangle") {
       const vs = n.line.content.vertices;
       if ((m = /^(?:read|inspect|go to) vertex (.+)$/i.exec(text))) {
@@ -316,8 +337,28 @@ export class VoiceEditor {
     }
     if ((m = /^(?:read|go to|select|change) (.+)$/i.exec(text)))
       return this.target(m[1], node => n.math({ action: "select", target: { id: node.id } }));
-    if (this.assessment && !/^(?:write\s|(?:on (?:the )?)?next line\b|therefore\b)/i.test(text))
-      return n.append({ kind: "text", text: raw });
+    if (this.assessment) {
+      const explicitNext = /^(?:on (?:the )?)?(?:next|new) line[,.]?\s+(.+)$/is.exec(raw);
+      const body = explicitNext ? explicitNext[1].trim() : raw;
+      const bodyText = body.replace(/[.?!]+$/, "").trim();
+      const forceNewLine = this.pendingNewLine || !!explicitNext;
+      if (!/^(?:write\s|therefore\b)/i.test(bodyText)) {
+        if (!forceNewLine && n.line?.content.kind === "text") {
+          const combined = n.line.content.text ? n.line.content.text + " " + body : body;
+          return n.update({ content: { kind: "text", text: combined } }, "Continued line");
+        }
+        this.pendingNewLine = false;
+        return n.append({ kind: "text", text: body });
+      }
+      const expression = bodyText.replace(/^(?:write\s+(?:maths?\s+)?|therefore[, ]+)?/i, "");
+      return this.expression(expression, tree => {
+        if (!forceNewLine && n.line?.content.kind === "math" && !matrixOf(n.line)) {
+          return n.math({ action: "replace", target: { id: n.line.content.root.id }, value: tree });
+        }
+        this.pendingNewLine = false;
+        return n.math({ action: "dictate_expression", tree });
+      });
+    }
     const expression = text.replace(/^(?:(?:on (?:the )?)?next line[,.]?\s*)?(?:write\s+(?:maths?\s+)?|therefore[, ]+)?/i, "");
     return this.expression(expression, tree => n.math({ action: "dictate_expression", tree }));
   }

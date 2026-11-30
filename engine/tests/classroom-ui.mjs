@@ -200,6 +200,34 @@ try {
   await type("Open assessment one", "Grade 86");
   assert.equal(await student.getByRole("button", {name:"Attach PDF", exact:true}).count(), 0);
   await type("An attempted edit", "This assessment is submitted");
+  await type("Back to dashboard", "Student dashboard");
+  // Verify automatic rough-book canvas-to-PDF conversion on submit without manual PDF upload.
+  await teacher.getByRole("button", {name:"All classes"}).click();
+  await workshop.click();
+  await teacher.getByLabel("Assessment title").fill("Auto PDF Quiz");
+  await teacher.getByRole("button", {name:"Add question"}).click();
+  await teacher.getByLabel("Question 1", {exact:true}).fill("Compute x to the power long n.");
+  await teacher.getByRole("button", {name:"Publish to class"}).click();
+  await teacher.getByRole("status").filter({hasText:"Assessment published"}).waitFor();
+  await type("Open classroom Workshop", "Showing Workshop");
+  await type("Open Auto PDF Quiz", "Compute x to the power long n");
+  await type("First sentence.", "First sentence");
+  await type("Same line continuation.", "Same line continuation");
+  assert.equal(await student.locator("#answer .transcript li").count(), 1);
+  await type("next line", "Moved to line 2");
+  await type("write maths x to the power long n", "Entered");
+  assert.equal(await student.locator("#answer .transcript li").count(), 2);
+  await voice("Submit assessment.", "Submitted to your teacher");
+  const studentPdfDownload = student.waitForEvent("download");
+  await student.getByRole("link", {name:"Download submitted PDF for Auto PDF Quiz"}).click();
+  const studentAutoPdf = await readFile(await (await studentPdfDownload).path());
+  assert.ok(studentAutoPdf.subarray(0, 5).equals(Buffer.from("%PDF-")));
+  await teacher.getByRole("button", {name:"Submissions", exact:true}).click();
+  await teacher.getByRole("button", {name:"Refresh submissions"}).click();
+  const teacherPdfDownload = teacher.waitForEvent("download");
+  await teacher.getByRole("link", {name:"Download PDF Auto-PDF-Quiz-notebook.pdf from Student Writer"}).click();
+  const teacherAutoPdf = await readFile(await (await teacherPdfDownload).path());
+  assert.ok(teacherAutoPdf.subarray(0, 5).equals(Buffer.from("%PDF-")));
   assert.deepEqual(errors, []);
   await teacher.setViewportSize({width:390,height:844});
   await teacher.getByRole("button", {name:"All classes"}).click();
@@ -207,5 +235,5 @@ try {
   const [first, second] = await Promise.all([firstRoom.boundingBox(), workshop.boundingBox()]);
   assert.ok(second.y >= first.y + first.height);
   assert.ok(await teacher.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  console.log("Passed class cards and mobile layout, class management, matrix submission, student PDF download and grade return.");
+  console.log("Passed class cards and mobile layout, class management, matrix submission, auto canvas-to-PDF and grade return.");
 } finally { await browser.close(); }

@@ -212,9 +212,11 @@ def dashboard(user=Depends(identity), db=request_db):
         return {"rooms": rooms, "roster": roster, "assessments": assignments.fetchall(), "submissions": inbox.fetchall()}
     rooms = db.execute("""SELECT c.id,c.name,u.name teacher FROM classrooms c JOIN enrollments e ON e.classroom_id=c.id
         JOIN users u ON u.id=c.teacher_id WHERE e.student_id=%s ORDER BY c.id""", (user["id"],)).fetchall()
-    items = db.execute("""SELECT a.id,a.title,c.name classroom,a.classroom_id,t.revision,t.submitted,t.grade,t.feedback
+    items = db.execute("""SELECT a.id,a.title,c.name classroom,a.classroom_id,t.revision,t.submitted,t.grade,t.feedback,p.filename pdf_name
         FROM assessments a JOIN classrooms c ON c.id=a.classroom_id JOIN enrollments e ON e.classroom_id=c.id
-        LEFT JOIN attempts t ON t.assessment=a.id AND t.student=e.student_id WHERE e.student_id=%s ORDER BY a.id""",
+        LEFT JOIN attempts t ON t.assessment=a.id AND t.student=e.student_id
+        LEFT JOIN attempt_pdfs p ON p.assessment=a.id AND p.student=e.student_id
+        WHERE e.student_id=%s ORDER BY a.id""",
                        (user["id"],))
     return {"rooms": rooms, "assessments": items.fetchall()}
 
@@ -278,6 +280,22 @@ async def upload_submission_pdf(aid: int, filename: str, request: Request, user=
 
     await run_in_threadpool(store)
     return {"pdf_name": filename}
+
+
+@router.get("/assessments/{aid}/pdf")
+def download_own_pdf(aid: int, inline: bool = False, user=Depends(student), db=request_db):
+    sid = user["id"]
+    assigned(db, aid, sid)
+    row = db.execute("SELECT filename,pdf FROM attempt_pdfs WHERE assessment=%s AND student=%s",
+                     (aid, sid)).fetchone()
+    if not row:
+        raise HTTPException(404, "Submitted PDF unavailable.")
+    disposition = "inline" if inline else "attachment"
+    return Response(row["pdf"], media_type="application/pdf", headers={
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''" + quote(row["filename"], safe=""),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    })
 
 
 @router.delete("/assessments/{aid}/pdf")

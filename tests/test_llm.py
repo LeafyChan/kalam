@@ -88,3 +88,50 @@ def test_by_and_times():
     assert run("a by b", ["Divide", "a", "b"]) == [["Divide", "a", "b"]]
     assert run("a multiplied by b", ["Multiply", "a", "b"]) == [["Multiply", "a", "b"]]
     assert run("a times b", ["Add", "a", "b"]) == []
+
+
+def test_explain_question_uses_gemini_and_cleans_output(monkeypatch):
+    import io
+    from fastapi import HTTPException
+    from speech_service import llm
+    from speech_service.server import ExplainRequest, explain
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(HTTPException) as exc:
+        explain(ExplainRequest(question="Solve x^2 - 5x + 6 = 0"))
+    assert exc.value.status_code == 503
+
+    seen = {}
+    def fake_urlopen(req, timeout):
+        seen["url"] = req.full_url
+        seen["auth"] = req.get_header("Authorization")
+        seen["body"] = json.loads(req.data.decode("utf-8"))
+        reply = {"choices": [{"message": {"content": "<think>internal</think>This question asks you to find **values of x** that make the expression equal zero."}}]}
+        return io.BytesIO(json.dumps(reply).encode("utf-8"))
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-2.5-flash")
+    monkeypatch.setattr(llm.urllib.request, "urlopen", fake_urlopen)
+
+    res = explain(ExplainRequest(question="Solve x^2 - 5x + 6 = 0", request="explain the question", mode="assessment"))
+    assert res["explanation"] == "This question asks you to find values of x that make the expression equal zero."
+    assert seen["url"] == llm.PROVIDERS["gemini"][0]
+    assert seen["auth"] == "Bearer test-gemini-key"
+    assert seen["body"]["model"] == "gemini-2.5-flash"
+    assert seen["body"]["reasoning_effort"] == "none"
+
+
+def test_load_env_does_not_override_existing(monkeypatch, tmp_path):
+    from speech_service.llm import load_env
+    env_file = tmp_path / ".env"
+    env_file.write_text("# comment\nGEMINI_API_KEY='from-file'\nGEMINI_MODEL=gemini-2.5-flash-lite\n", encoding="utf-8")
+    monkeypatch.setenv("GEMINI_API_KEY", "from-env")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    load_env(env_file)
+    assert llm_env("GEMINI_API_KEY") == "from-env"
+    assert llm_env("GEMINI_MODEL") == "gemini-2.5-flash-lite"
+
+
+def llm_env(name):
+    import os
+    return os.environ.get(name)

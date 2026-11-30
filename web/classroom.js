@@ -3,7 +3,7 @@ import { VoiceEditor } from "./build/voice.js";
 import { cellValue, indexNumber, matrixOf, position, selectedCell } from "./build/matrix.js";
 import { submission } from "./build/output.js";
 import { microphone } from "./microphone.js";
-import { answerPaper, clearPaper } from "./answer-paper.js";
+import { answerPaper, clearPaper, notebookPdf, roughBook } from "./answer-paper.js";
 
 const $ = id => document.getElementById(id);
 const panels = ["auth", "teacher", "teacher-class", "student", "assessment", "review"];
@@ -16,7 +16,9 @@ let roomId = 0, submissionFilter = "all";
 
 function show(name) {
   panel = name;
-  for (const id of panels) $(id).hidden = id !== name;
+  document.body.dataset.panel = name;
+  for (const id of panels) $(id).hidden = id !== name && !(name === "assessment" && id === "student");
+  $("student").inert = name === "assessment";
   $("voice-controls").hidden = name !== "student" && name !== "assessment";
   if (name !== "assessment") {
     $("cell-selection").textContent = "";
@@ -26,7 +28,7 @@ function show(name) {
   $("account").textContent = user ? user.name : "";
   $("options").replaceChildren();
   $("voice-tip").textContent = name === "assessment" ?
-    "Dictate your answer, or say “write maths” followed by an expression. Say “repeat the question”, “undo”, or “submit assessment”." :
+    "Dictate your answer or say “write maths” for equations. Say “next line” to move down, “repeat the question”, “explain the question”, or “submit assessment”." :
     "Say “help” to hear the dashboard commands.";
 }
 function announce(message, aloud = user?.role === "student") {
@@ -309,7 +311,23 @@ function paintDashboard() {
   $("assignments").replaceChildren(...inRoom(dashboard.assessments).map((a, i) => {
     const li = document.createElement("li");
     li.append(button(a.title, () => openAssessment(a)), document.createTextNode(" · " + a.classroom + " · " + gradeText(a)));
-    li.firstChild.setAttribute("aria-label", `Open assessment ${i + 1}, ${a.title}`); return li;
+    li.firstChild.setAttribute("aria-label", `Open assessment ${i + 1}, ${a.title}`);
+    if (a.submitted && a.pdf_name) {
+      const links = document.createElement("span");
+      links.className = "student-pdf-links";
+      const pdfUrl = `/api/classroom/assessments/${a.id}/pdf`;
+      const view = textElement("a", "View PDF", "pdf-action-link");
+      view.href = pdfUrl + "?inline=1";
+      view.target = "_blank";
+      view.rel = "noopener";
+      view.setAttribute("aria-label", `View submitted PDF for ${a.title}`);
+      const dl = textElement("a", "Download PDF", "pdf-action-link primary-link");
+      dl.href = pdfUrl;
+      dl.setAttribute("aria-label", `Download submitted PDF for ${a.title}`);
+      links.append(view, dl);
+      li.append(links);
+    }
+    return li;
   }));
 }
 $("student-room").onchange = e => {
@@ -534,11 +552,34 @@ async function parse(text) {
 function readQuestion() {
   return `Question ${notebook.data.question + 1} of ${attempt.questions.length}. ${notebook.question.title}`;
 }
+async function explainQuestion(request = "") {
+  announce("Explaining the question…", false);
+  const response = await fetch("/api/explain", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question: notebook.question.title, request, mode: "assessment" }),
+  });
+  const data = response.headers.get("content-type")?.includes("application/json") ? await response.json() : {};
+  if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "Could not explain the question right now.");
+  return data.explanation;
+}
 function paintAttachment() {
   $("student-pdf").hidden = !!attempt.submitted && !attempt.pdf_name;
   $("upload-pdf-form").hidden = !!attempt.submitted;
   $("remove-pdf").hidden = !attempt.pdf_name;
-  $("pdf-state").textContent = attempt.pdf_name ? "Attached PDF: " + attempt.pdf_name : "No PDF attached.";
+  $("pdf-state").textContent = attempt.pdf_name ?
+    (attempt.submitted ? "Submitted PDF: " : "Attached PDF: ") + attempt.pdf_name :
+    "No custom PDF attached — your rough-book notebook will be converted to PDF automatically on submit.";
+  $("student-pdf-links").hidden = !attempt.pdf_name;
+  if (attempt.pdf_name) {
+    const pdfUrl = `/api/classroom/assessments/${attempt.id}/pdf`;
+    $("student-pdf-view").href = pdfUrl + "?inline=1";
+    $("student-pdf-download").href = pdfUrl;
+    $("student-pdf-download").textContent = "Download PDF · " + attempt.pdf_name;
+  } else {
+    $("student-pdf-view").removeAttribute("href");
+    $("student-pdf-download").removeAttribute("href");
+  }
 }
 $("upload-pdf-form").onsubmit = e => {
   e.preventDefault();
@@ -558,7 +599,8 @@ $("remove-pdf").onclick = () => act(async () => {
 });
 function paintAnswer() {
   $("work-title").textContent = attempt.title;
-  $("counter").textContent = `Question ${notebook.data.question + 1} of ${attempt.questions.length}`;
+  const lineNum = editor.pendingNewLine ? notebook.lines.length + 1 : Math.max(1, notebook.index + 1);
+  $("counter").textContent = `Question ${notebook.data.question + 1} of ${attempt.questions.length} · Line ${lineNum}`;
   $("question-text").textContent = notebook.question.title;
   const matrix = matrixOf(notebook.line);
   const cell = matrix && selectedCell(matrix, notebook.data.selection);
@@ -570,7 +612,33 @@ function paintAnswer() {
   $("edit-actions").hidden = !!attempt.submitted;
   $("result").textContent = attempt.submitted ? gradeText(attempt) : "";
   paintAttachment();
-  clearPaper($("answer")); $("answer").append(answerPaper(notebook.question));
+  clearPaper($("answer"));
+  $("answer").append(roughBook(notebook.page.questions, {
+    activeQuestion: notebook.data.question,
+    activeLineId: notebook.data.lineId,
+    pendingNewLine: editor.pendingNewLine,
+    submitted: !!attempt.submitted,
+  }, {
+    onSelectQuestion: qi => act(async () => {
+      notebook.open(0, 0, qi); editor.choices = []; editor.pendingNewLine = false;
+      paintAnswer(); return readQuestion();
+    }),
+    onSelectLine: (qi, lineId) => act(async () => {
+      if (notebook.data.question !== qi) notebook.open(0, 0, qi);
+      const target = notebook.lines.find(l => l.id === lineId);
+      if (target) notebook.focus(target);
+      editor.choices = []; editor.pendingNewLine = false;
+      paintAnswer(); return notebook.readLine();
+    }),
+    onNextLine: qi => act(async () => {
+      if (attempt.submitted) return "This assessment is submitted.";
+      if (notebook.data.question !== qi) notebook.open(0, 0, qi);
+      notebook.focus(notebook.lines.at(-1));
+      editor.choices = []; editor.pendingNewLine = true;
+      paintAnswer(); return `Moved to line ${notebook.lines.length + 1}.`;
+    }),
+  }));
+  $("answer").querySelector('.rough-question[data-active="true"]')?.scrollIntoView({ block: "nearest" });
   $("options").replaceChildren(...editor.choices.map((c, i) => button(c.label, () => command("option " + (i + 1)))));
   if (editor.choices.length) $("options").append(button("Cancel", () => command("cancel")));
 }
@@ -579,7 +647,7 @@ async function openAssessment(item) {
   $("upload-pdf-form").reset();
   const data = attempt.work ?? newWorkspace();
   if (!attempt.work) data.books = [{ title: attempt.title, pages: [{ title: attempt.title, questions: attempt.questions.map(question) }] }];
-  notebook = new Notebook(data); editor = new VoiceEditor(notebook, parse, () => {}, true);
+  notebook = new Notebook(data); editor = new VoiceEditor(notebook, parse, () => {}, true, explainQuestion);
   show("assessment"); paintAnswer(); $("work-title").focus();
   return attempt.title + ". " + readQuestion() + (attempt.submitted ? " " + gradeText(attempt) : "");
 }
@@ -626,17 +694,25 @@ async function command(raw) {
   }
   if (panel !== "assessment") return;
   if (/^(?:back to|go to|open|return to) (?:my |the )?dashboard$/.test(cmd)) return home();
-  const request = cmd.replace(/^(?:(?:can|could) you |please )+/, "").replace(/[, ]+please$/, "");
+  const request = cmd.replace(/^(?:(?:can|could|would) you |please )+/, "").replace(/[, ]+please$/, "");
   if (/^(?:(?:repeat|reread|read|say)(?: (?:(?:the |this |current )?question|it|that))?(?: again)?|what(?: is|'s) the question)$/.test(request))
     return readQuestion();
-  if (/^(?:help|commands)$/.test(cmd)) return "Dictate an answer, or say write maths and an expression. Say repeat the question, read my answer, next question, undo, back to dashboard, or submit assessment.";
+  if (/^(?:(?:explain|clarify|rephrase|break down|describe)(?: (?:(?:the |this |current )?question|it|that))?(?: to me| for me)?|help me understand(?: (?:the |this |current )?question)?|what (?:does (?:the |this |current )?question mean|is (?:(?:the |this |current )?question|it) asking))$/.test(request))
+    return explainQuestion(text);
+  if (/^(?:help|commands)$/.test(cmd)) return "Dictate an answer, or say write maths and an expression. Say repeat the question, explain the question, read my answer, next question, undo, back to dashboard, or submit assessment.";
   if (/^(?:read my answer|review answer)$/.test(cmd)) return notebook.review();
   if (/^(?:submit|finish and submit|finish|complete|turn in|hand in)(?: (?:the |my |this )?(?:assessment|assignment|notebook))?$/.test(cmd)) {
     if (attempt.submitted) return "Already submitted. " + gradeText(attempt);
     if (editor.choices.length) return "Choose a reading or cancel before submitting.";
+    if (!attempt.pdf_name) {
+      announce("Converting your rough book to PDF…", false);
+      const pdfFile = await notebookPdf(notebook.data.books[0], user?.name || "");
+      const uploaded = await api(`/assessments/${attempt.id}/pdf?filename=${encodeURIComponent(pdfFile.name)}`, "PUT", pdfFile);
+      attempt.pdf_name = uploaded.pdf_name;
+    }
     await save(true);
     attempt.submitted = true; paintAnswer();
-    await home(); return "Submitted to your teacher. You can read your grade here when it is returned.";
+    await home(); return "Submitted to your teacher with your notebook PDF. You can view your PDF or read your grade here.";
   }
   const jump = /^(?:(?:open|go to|read) )?question (\w+)$/.exec(cmd);
   const forward = /^(?:next question|go to (?:the )?next question)$/.test(cmd);
@@ -647,7 +723,7 @@ async function command(raw) {
     if (jump || forward || back) {
       const i = jump ? indexNumber(jump[1]) - 1 : notebook.data.question + (forward ? 1 : -1);
       if (i < 0 || i >= attempt.questions.length) return "You are at the edge of this assessment. " + readQuestion();
-      notebook.open(0, 0, i); editor.choices = []; message = readQuestion();
+      notebook.open(0, 0, i); editor.choices = []; editor.pendingNewLine = false; message = readQuestion();
     } else {
       if (attempt.submitted) return "This assessment is submitted. Say read my answer, next question, or back to dashboard.";
       if (/^save(?: (?:assessment|assignment|notebook))?$/.test(cmd)) { await save(); return "Draft saved."; }

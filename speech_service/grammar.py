@@ -5,8 +5,14 @@ NUMS = {w: i for i, w in enumerate(("zero one two three four five six seven eigh
                                    "thirteen fourteen fifteen sixteen seventeen eighteen nineteen").split())}
 TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
 GREEK = {g: "\\" + g for g in "alpha beta gamma delta theta lambda mu nu pi sigma phi omega chi".split()}
-FIX = {"why": "y", "tee": "t", "ex": "x", "new": "nu", "mew": "mu", "kai": "chi"}  # recogniser homophones
+FIX = {"why": "y", "tee": "t", "ex": "x", "new": "nu", "mew": "mu", "kai": "chi",
+       "long": "log", "logarithm": "log", "en": "n"}  # recogniser homophones
 OPS = ("plus", "minus")
+UNARY_BEFORE = ("power", "times", "log", "of")
+
+
+def is_binary_op(tk, i):
+    return i > 0 and tk[i] in OPS and not (tk[i] == "minus" and tk[i - 1] in UNARY_BEFORE)
 
 
 def tokens(text):
@@ -25,11 +31,12 @@ def tokens(text):
     t = re.sub(r"\bnegative\b", "minus", t)
     t = re.sub(r"^(?:positive|plus)\s+", "", t)
     t = re.sub(r"\b(open|close) parenthes(?:is|es)\b", r"\1 bracket", t)
-    t = re.sub(r"\bto the(?: power(?: of)?)?\b", " power ", t)
     t = re.sub(r"\b(?:is )?equals? to\b|\bis equal to\b|\bequal to\b", " equals ", t)
+    t = re.sub(r"\b(?:raised )?to(?: the)? power(?: of)?\b|\braised to(?: the)?\b|\bto the\b", " power ", t)
     t = re.sub(r"\bdivided by\b|\bupon\b", " over ", t)
-    t = re.sub(r"\bto the power of\b", "to the power", t)
-    t = re.sub(r"\blog ?in\b|\blogn\b", "log n", t)
+    t = re.sub(r"\b(?:the )?(?:long|logarithm)\b|\bthe log\b", " log ", t)
+    t = re.sub(r"\b(?:log|long)\s*(?:in|and)\b|\b(?:log|long)n\b", " log n ", t)
+    t = re.sub(r"\b(?:log|long)([a-z])\b", r" log \1 ", t)
     tk = [FIX.get(w, w) for w in t.split()]
     out = []
     for i, w in enumerate(tk):
@@ -49,7 +56,9 @@ def atom(tk):
         raise ValueError("empty")
     if tk[:3] == ["square", "root", "of"]:
         return ["Sqrt", sum_(tk[3:])]
-    if len(tk) >= 2 and is_num(tk[0]) and tk[1] not in ("to", "over"):
+    if tk[:1] == ["minus"]:
+        return ["Negate", atom(tk[1:])]
+    if len(tk) >= 2 and is_num(tk[0]) and tk[1] not in ("to", "over", "power", "squared", "cubed"):
         try:  # "five x squared" means 5 times (x squared)
             return ["Multiply", atom(tk[:1]), atom(tk[1:])]
         except ValueError:
@@ -63,7 +72,8 @@ def atom(tk):
         exponent = tk[i + 1:]
         if "log" in exponent[1:]:
             j = exponent.index("log")
-            return ["Multiply", ["Power", atom(tk[:i]), atom(exponent[:j])], atom(exponent[j:])]
+            if j > 1 or exponent[0] != "minus":
+                return ["Multiply", ["Power", atom(tk[:i]), atom(exponent[:j])], atom(exponent[j:])]
         return ["Power", atom(tk[:i]), atom(exponent)]
     if "log" in tk:
         i = tk.index("log")
@@ -102,7 +112,7 @@ def product(tk):
 
 def sum_(tk):
     for i in range(len(tk) - 1, 0, -1):
-        if tk[i] in ("plus", "minus"):
+        if is_binary_op(tk, i):
             return ["Add" if tk[i] == "plus" else "Subtract", sum_(tk[:i]), product(tk[i + 1:])]
     if tk[:1] == ["minus"]:
         return ["Negate", product(tk[1:])]
@@ -110,7 +120,7 @@ def sum_(tk):
 
 
 def first_op(tk):
-    return next((k for k, w in enumerate(tk) if k > 0 and w in OPS), None)
+    return next((k for k in range(1, len(tk)) if is_binary_op(tk, k)), None)
 
 
 def tail_terms(tk):
@@ -120,7 +130,7 @@ def tail_terms(tk):
         if tk[i] not in OPS:
             raise ValueError("tail")
         j = i + 1
-        while j < len(tk) and tk[j] not in OPS:
+        while j < len(tk) and not is_binary_op(tk, j):
             j += 1
         out.append((tk[i], tk[i + 1:j]))
         i = j
@@ -144,9 +154,12 @@ def log_readings(tk):
             continue
         after = tk[a + 1:a + 2]
         # "to the power 2 log n": the whole of "2 log n" may be the exponent
-        if k >= 2 and tk[k - 2] == "power" and after not in (["squared"], ["cubed"]):
+        if k >= 2 and tk[k - 2] == "power" and tk[k - 1] != "minus" and after not in (["squared"], ["cubed"]):
             exponent = ["Multiply", atom(tk[k - 1:k]), ["Log", atom(tk[a:a + 1])]]
             out.append(tk[:k - 1] + [exponent] + tk[a + 1:])
+        elif k >= 3 and tk[k - 3] == "power" and tk[k - 2] == "minus" and after not in (["squared"], ["cubed"]):
+            exponent = ["Negate", ["Multiply", atom(tk[k - 1:k]), ["Log", atom(tk[a:a + 1])]]]
+            out.append(tk[:k - 2] + [exponent] + tk[a + 1:])
         # "log n squared": log(n squared) as well as (log n) squared
         if after in (["squared"], ["cubed"]):
             out.append(tk[:k] + [["Log", atom(tk[a:a + 2])]] + tk[a + 2:])
@@ -179,7 +192,8 @@ def whole_power(tk):
                 out.append(chain(["Power", base, atom(ex[:op])], tail_terms(ex[op:])))
             elif "log" in ex[1:]:  # "2 log n": all exponent, or times log n
                 j = ex.index("log")
-                out.append(["Multiply", ["Power", base, atom(ex[:j])], atom(ex[j:])])
+                if j > 1 or ex[0] != "minus":
+                    out.append(["Multiply", ["Power", base, atom(ex[:j])], atom(ex[j:])])
             return out
     return None
 
@@ -216,7 +230,7 @@ def side(tk):
             dens.append((sum_(right), []))                        # a/(b + rest)
     powered = whole_power(left)  # the numerator may itself be "... whole to the power E"
     numerators = powered or [sum_(left)]
-    j = 0 if powered else max((k for k, w in enumerate(left) if k > 0 and w in OPS), default=0)
+    j = 0 if powered else max((k for k in range(1, len(left)) if is_binary_op(left, k)), default=0)
     out = []
     for den, tail in dens:
         for num in numerators:

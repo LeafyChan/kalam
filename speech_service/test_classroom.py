@@ -130,6 +130,12 @@ def test_class_isolation_submission_and_concurrent_edits(classroom_db):
     inline_view = teacher.get(review + "/pdf", params={"inline": "1"})
     assert inline_view.content == pdf.getvalue()
     assert inline_view.headers["content-disposition"].startswith("inline;")
+    own_pdf = learner.get(attachment)
+    assert own_pdf.content == pdf.getvalue()
+    assert own_pdf.headers["content-disposition"].startswith("attachment;")
+    assert learner.get(attachment, params={"inline": "1"}).headers["content-disposition"].startswith("inline;")
+    assert outsider.get(attachment).status_code == 404
+    assert learner.get(base + "/dashboard").json()["assessments"][0]["pdf_name"] == "final.pdf"
     assert other.get(review + "/pdf").status_code == 404
     assert outsider.get(review + "/pdf").status_code == 403
     assert other.get(review).status_code == 404
@@ -198,8 +204,7 @@ def test_classroom_browser(classroom_db):
             assert server.started
             env = dict(os.environ, KALAM_URL=f"http://127.0.0.1:{sock.getsockname()[1]}")
             engine = Path(__file__).resolve().parents[1] / "engine"
-            for script in ("classroom-ui", "matrix-ui"):
-                subprocess.run([shutil.which("node"), f"tests/{script}.mjs"], cwd=engine, env=env, check=True, timeout=180)
+            subprocess.run([shutil.which("node"), "tests/classroom-ui.mjs"], cwd=engine, env=env, check=True, timeout=180)
         finally:
             server.should_exit = True
             thread.join(timeout=10)

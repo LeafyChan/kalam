@@ -40,3 +40,12 @@ def test_dictated_row_entries():
     assert trees("row entries twenty three, 99999999999999999999") == [["Row", 23, ["Literal", "99999999999999999999"]]]
     assert not trees("row entries one,,three")
 
+
+def test_power_of_log_and_homophones():
+    assert trees("x to the power long n") == [["Power", "x", ["Log", "n"]]]
+    assert trees("x to the power long in") == [["Power", "x", ["Log", "n"]]]
+    assert trees("x raised to the power long n") == [["Power", "x", ["Log", "n"]]]
+    assert trees("x to the power minus long n") == [["Power", "x", ["Negate", ["Log", "n"]]]]
+    assert trees("e to the power minus x") == [["Power", "e", ["Negate", "x"]]]
+    assert interpret("x to the power long n")["candidates"][0]["latex"] == "{x}^{\\log\\left(n\\right)}"
+

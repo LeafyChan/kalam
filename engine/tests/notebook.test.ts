@@ -111,4 +111,40 @@ describe("independent notebook workflow", () => {
     await expect(e.command("undo")).rejects.toThrow("Nothing to undo");
     expect(submission(e.notebook.book)).toContain("&lt;triangle&gt;");
   });
+  it("repeats and explains questions when asked naturally", async () => {
+    const explain = vi.fn(async (q: string) => "Explanation for: " + q);
+    const e = new VoiceEditor(new Notebook(), async () => [], vi.fn(), false, explain);
+    const question = e.notebook.question.title;
+    expect(await e.command("Repeat the question please.")).toBe(question);
+    expect(await e.command("Can you explain the question please?")).toBe("Explanation for: " + question);
+    expect(explain).toHaveBeenCalledWith(question, "Can you explain the question please");
+    expect(e.notebook.lines).toHaveLength(0);
+  });
+  it("stays on the current assessment line until the student says next line", async () => {
+    const e = new VoiceEditor(
+      new Notebook(),
+      async text => (fixtures[text] ?? []).map(tree => ({ tree, say: JSON.stringify(tree) })),
+      vi.fn(),
+      true,
+    );
+    await e.command("First part of the answer.");
+    await e.command("Second part on the same line.");
+    expect(e.notebook.lines).toHaveLength(1);
+    expect(e.notebook.lines[0].content).toEqual({ kind: "text", text: "First part of the answer. Second part on the same line." });
+    expect(await e.command("next line")).toBe("Moved to line 2.");
+    expect(e.pendingNewLine).toBe(true);
+    await e.command("Now on line two.");
+    expect(e.pendingNewLine).toBe(false);
+    expect(e.notebook.lines).toHaveLength(2);
+    expect(e.notebook.lines[1].content).toEqual({ kind: "text", text: "Now on line two." });
+    await e.command("next line");
+    await e.command("write maths two");
+    expect(e.notebook.lines).toHaveLength(3);
+    await e.command("write maths nine");
+    expect(e.notebook.lines).toHaveLength(3);
+    expect(e.notebook.lines[2].content.kind === "math" && e.notebook.lines[2].content.root.value).toBe(9);
+    await e.command("next line");
+    await e.command("write maths two");
+    expect(e.notebook.lines).toHaveLength(4);
+  });
 });

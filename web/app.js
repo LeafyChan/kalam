@@ -29,6 +29,17 @@ async function start() {
     if (!result.ok) throw Error("The expression service could not process this command.");
     return (await result.json()).candidates;
   }
+  async function explain(question, request) {
+    announce("Explaining the question…", false);
+    const result = await fetch("/api/explain", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, request, mode: "notebook" }),
+    });
+    const data = result.headers.get("content-type")?.includes("application/json") ? await result.json() : {};
+    if (!result.ok) throw Error(typeof data.detail === "string" ? data.detail : "Could not explain the question right now.");
+    return data.explanation;
+  }
   function download() {
     const url = URL.createObjectURL(new Blob([submission(notebook.book)], { type: "text/html;charset=utf-8" }));
     const a = document.createElement("a");
@@ -36,7 +47,7 @@ async function start() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
-  const editor = new VoiceEditor(notebook, parse, download);
+  const editor = new VoiceEditor(notebook, parse, download, false, explain);
   const mic = microphone({
     onTranscript: text => {
       $("heard").hidden = false;
