@@ -1,7 +1,8 @@
 import { microphone } from "./microphone.js";
+import { notebookPdf } from "./answer-paper.js";
 
 const $ = id => document.getElementById(id);
-const storageKey = "kalam.notebook.v1";
+let storageKey;
 function announce(message, aloud = true) {
   $("status").textContent = message;
   if (aloud && window.speechSynthesis) {
@@ -11,13 +12,18 @@ function announce(message, aloud = true) {
 }
 
 async function start() {
+  const response = await fetch("/api/classroom/me", {cache:"no-store"});
+  if (!response.ok) { location.replace("/"); return; }
+  const user = await response.json();
+  if (user.role !== "student") { location.replace("/"); return; }
+  storageKey = "kalam.personal.v1." + user.id;
   const [{ Notebook }, { VoiceEditor }, { submission, renderContent, renderOperation },
     { matrixOf, selectedCell, cellValue, position, stepHeading }] = await Promise.all([
     import("./build/notebook.js"), import("./build/voice.js"), import("./build/output.js"), import("./build/matrix.js"),
   ]);
   let saved = localStorage.getItem(storageKey);
   function restore(value) {
-    if (!value) return new Notebook();
+    if (!value) return new Notebook({version:1, books:[{title:"My notebook",pages:[{title:"Page 1",questions:[{title:"Notes",lines:[],history:[],undo:[],redo:[]}]}]}],book:0,page:0,question:0,lineId:null,selection:null,nextLine:1});
     const data = JSON.parse(value);
     if (data.version !== 1 || !data.books?.[data.book]?.pages?.[data.page]?.questions?.[data.question])
       throw Error("Could not open the saved notebook.");
@@ -48,6 +54,23 @@ async function start() {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
   const editor = new VoiceEditor(notebook, parse, download, false, explain);
+  $("export-pdf").onclick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const book = notebook.book;
+      const flattened = {...book, pages:[{title:book.title, questions:book.pages.flatMap(p => p.questions.map(q => ({...q,title:p.title + (p.questions.length > 1 ? " — " + q.title : "")})))}]};
+      const file = await notebookPdf(flattened, user.name);
+      const url = URL.createObjectURL(file), a = document.createElement("a");
+      a.href = url; a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+      announce("PDF exported.");
+    } catch (e) { announce(e.message); } finally { busy = false; }
+  };
+  $("new-page").onclick = () => {
+    let i = notebook.book.pages.length + 1;
+    while (notebook.book.pages.some(p => p.title === "Page " + i)) i++;
+    run("create page Page " + i);
+  };
   const mic = microphone({
     onTranscript: text => {
       $("heard").hidden = false;
@@ -81,6 +104,10 @@ async function start() {
     $("questions").replaceChildren(...n.page.questions.map((_, i) => new Option("Question " + (i + 1), i)));
     $("questions").value = n.data.question;
     $("page-title").textContent = n.page.title;
+    $("page-picker").replaceChildren(...n.book.pages.map((p,i)=>new Option(p.title,i)));
+    $("page-picker").value = n.data.page;
+    $("prev-page").disabled = n.data.page === 0;
+    $("next-page").disabled = n.data.page === n.book.pages.length - 1;
     $("page-number").textContent = n.book.title + " / Page " + (n.data.page + 1);
     $("prompt").textContent = n.question.title;
     $("empty").hidden = !!n.lines.length;
@@ -155,6 +182,9 @@ async function start() {
       });
     }
   });
+  $("page-picker").onchange = e => run("open page " + (Number(e.target.value)+1));
+  $("prev-page").onclick = () => run("open page " + notebook.data.page);
+  $("next-page").onclick = () => run("open page " + (notebook.data.page+2));
   $("books").onchange = e => run("open notebook " + (Number(e.target.value) + 1));
   $("questions").onchange = e => run("open question " + (Number(e.target.value) + 1));
   $("voice").onclick = () => mic.toggle();

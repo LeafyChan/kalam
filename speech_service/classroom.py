@@ -196,13 +196,64 @@ def publish(body: Assessment, user=Depends(teacher), db=request_db):
                       (body.classroom_id, body.title.strip(), body.filename, Jsonb(questions))).fetchone()
 
 
+class AssessmentEdit(BaseModel):
+    title: str = Field(min_length=1, max_length=180)
+    questions: list[str] = Field(min_length=1, max_length=100)
+
+
+def editable_assessment(db, aid, owner):
+    item = db.execute("""SELECT a.* FROM assessments a JOIN classrooms c ON c.id=a.classroom_id
+        WHERE a.id=%s AND c.teacher_id=%s FOR UPDATE OF a""", (aid, owner)).fetchone()
+    if not item:
+        raise HTTPException(404, "Assessment unavailable.")
+    # Opening a new attempt takes the assessment lock; existing saves and PDF writes
+    # take attempt row locks. Acquire those before checking for protected work.
+    attempts = db.execute("SELECT student FROM attempts WHERE assessment=%s ORDER BY student FOR UPDATE",
+                          (aid,)).fetchall()
+    if db.execute("""SELECT 1 FROM attempts t WHERE t.assessment=%s AND (t.revision <> 0 OR t.work IS NOT NULL OR t.submitted IS NOT NULL
+            OR t.grade IS NOT NULL OR t.feedback <> '' OR EXISTS
+            (SELECT 1 FROM attempt_pdfs p WHERE p.assessment=t.assessment AND p.student=t.student)) LIMIT 1""",
+                  (aid,)).fetchone():
+        raise HTTPException(409, "Saved student work, attachments or grades are protected.")
+    return item, bool(attempts)
+
+
+@router.patch("/assessments/{aid}")
+def edit_assessment(aid: int, body: AssessmentEdit, user=Depends(teacher), db=request_db):
+    item, opened = editable_assessment(db, aid, user["id"])
+    questions = [q.strip() for q in body.questions]
+    if not body.title.strip() or any(not q or len(q) > 16000 for q in questions):
+        raise HTTPException(422, "Enter a title and valid questions.")
+    if opened:
+        # Replace the assignment ID so an already-open browser cannot save stale work.
+        new = db.execute("""INSERT INTO assessments(classroom_id,title,filename,questions)
+            VALUES(%s,%s,%s,%s) RETURNING id""",
+            (item["classroom_id"], body.title.strip(), item["filename"], Jsonb(questions))).fetchone()
+        db.execute("DELETE FROM attempts WHERE assessment=%s", (aid,))
+        db.execute("DELETE FROM assessments WHERE id=%s", (aid,))
+        return {"ok": True, "id": new["id"]}
+    db.execute("UPDATE assessments SET title=%s,questions=%s WHERE id=%s",
+               (body.title.strip(), Jsonb(questions), aid))
+    return {"ok": True, "id": aid}
+
+
+@router.delete("/assessments/{aid}")
+def delete_assessment(aid: int, user=Depends(teacher), db=request_db):
+    editable_assessment(db, aid, user["id"])
+    db.execute("DELETE FROM attempts WHERE assessment=%s", (aid,))
+    db.execute("DELETE FROM assessments WHERE id=%s", (aid,))
+    return {"ok": True}
+
+
 @router.get("/dashboard")
 def dashboard(user=Depends(identity), db=request_db):
     if user["role"] == "teacher":
         rooms = db.execute("SELECT id,name,join_code FROM classrooms WHERE teacher_id=%s ORDER BY id", (user["id"],)).fetchall()
         roster = db.execute("""SELECT e.classroom_id,u.id,u.name,u.username FROM enrollments e JOIN users u ON u.id=e.student_id
             JOIN classrooms c ON c.id=e.classroom_id WHERE c.teacher_id=%s ORDER BY u.name,u.id""", (user["id"],)).fetchall()
-        assignments = db.execute("""SELECT a.id,a.title,a.filename,a.classroom_id FROM assessments a JOIN classrooms c
+        assignments = db.execute("""SELECT a.id,a.title,a.filename,a.classroom_id,a.questions, (SELECT count(*) FROM attempts t WHERE t.assessment=a.id AND (t.revision <> 0 OR t.work IS NOT NULL OR t.submitted IS NOT NULL
+            OR t.grade IS NOT NULL OR t.feedback <> '' OR EXISTS
+            (SELECT 1 FROM attempt_pdfs p WHERE p.assessment=t.assessment AND p.student=t.student))) AS attempt_count FROM assessments a JOIN classrooms c
             ON c.id=a.classroom_id WHERE c.teacher_id=%s ORDER BY a.id""", (user["id"],))
         inbox = db.execute("""SELECT a.id assessment,a.classroom_id,a.title,u.name,u.id student,t.grade,t.submitted,p.filename pdf_name
             FROM attempts t LEFT JOIN attempt_pdfs p USING(assessment,student)
@@ -221,9 +272,9 @@ def dashboard(user=Depends(identity), db=request_db):
     return {"rooms": rooms, "assessments": items.fetchall()}
 
 
-def assigned(db, aid, student_id):
+def assigned(db, aid, student_id, lock=False):
     item = db.execute("""SELECT a.* FROM assessments a JOIN enrollments e ON e.classroom_id=a.classroom_id
-        WHERE a.id=%s AND e.student_id=%s""", (aid, student_id)).fetchone()
+        WHERE a.id=%s AND e.student_id=%s""" + (" FOR UPDATE OF a" if lock else ""), (aid, student_id)).fetchone()
     if not item:
         raise HTTPException(404, "Assessment unavailable.")
     return item
@@ -231,7 +282,7 @@ def assigned(db, aid, student_id):
 
 @router.get("/assessments/{aid}")
 def open_assessment(aid: int, user=Depends(student), db=request_db):
-    item = assigned(db, aid, user["id"])
+    item = assigned(db, aid, user["id"], lock=True)
     db.execute("INSERT INTO attempts(assessment,student) VALUES(%s,%s) ON CONFLICT DO NOTHING", (aid, user["id"]))
     attempt = db.execute("""SELECT t.revision,t.work,t.submitted,t.grade,t.feedback,p.filename pdf_name FROM attempts t
         LEFT JOIN attempt_pdfs p USING(assessment,student) WHERE t.assessment=%s AND t.student=%s""",

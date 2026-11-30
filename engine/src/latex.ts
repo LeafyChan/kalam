@@ -1,6 +1,6 @@
 import type { MNode } from "./types";
 
-const GREEK = new Set("alpha beta gamma delta theta lambda mu nu pi sigma phi omega chi infinity".split(" "));
+const GREEK = new Set("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega infinity".split(" "));
 const paren = (s: string) => `\\left(${s}\\right)`;
 
 // The selected node is drawn in a box so a low-vision user can see where they are.
@@ -17,6 +17,7 @@ function inner(n: MNode, sel?: string | null): string {
       return String(n.value);
     case "symbol": {
       const v = String(n.value);
+      if (v === "omicron") return "o";
       return GREEK.has(v) ? `\\${v}` : v;
     }
     case "add":

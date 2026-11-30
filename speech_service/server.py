@@ -75,8 +75,14 @@ def asr(audio):
             print("Groq speech failed, using local:", type(error).__name__, getattr(error, "code", ""))
     with model_lock:
         model, used = load()
-    segs, _ = model.transcribe(audio, language="en", beam_size=1,
-                               initial_prompt=stt_groq.PROMPT, condition_on_previous_text=False)
+    segs, _ = model.transcribe(
+        audio,
+        language="en",
+        beam_size=5,
+        initial_prompt=stt_groq.PROMPT,
+        condition_on_previous_text=False,
+        temperature=0.0,
+    )
     return " ".join(s.text.strip() for s in segs), used
 
 
@@ -117,7 +123,6 @@ async def ws(sock: WebSocket):
             await sock.send_json(out)
 
 
-@app.get("/notebook.html")
 @app.get("/legacy-notebook.html")
 def redirect_removed_notebooks():
     return RedirectResponse(url="/", status_code=302)

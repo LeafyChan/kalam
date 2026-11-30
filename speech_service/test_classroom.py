@@ -208,3 +208,55 @@ def test_classroom_browser(classroom_db):
         finally:
             server.should_exit = True
             thread.join(timeout=10)
+
+
+def test_teacher_assessment_management(classroom_db):
+    base = "/api/classroom"
+    def account(name, role, code=""):
+        c = TestClient(app)
+        assert c.post(base + "/register", json={"name":name,"username":name,"role":role,"code":code,"password":"test-password"}).status_code == 201
+        return c
+    owner = account("manage-owner", "teacher")
+    other = account("manage-other", "teacher")
+    room = owner.get(base + "/dashboard").json()["rooms"][0]
+    learner = account("manage-learner", "student", room["join_code"])
+    body = {"classroom_id":room["id"],"title":"Original","filename":"","questions":["First"]}
+    aid = owner.post(base + "/assessments", json=body).json()["id"]
+    url = f"{base}/assessments/{aid}"
+    edit = {"title":"Revised","questions":["Second"]}
+    assert other.patch(url,json=edit).status_code == 404
+    assert other.delete(url).status_code == 404
+    assert learner.patch(url,json=edit).status_code == 403
+    assert owner.patch(url,json=edit).status_code == 200
+    assert learner.get(url).json()["questions"] == ["Second"]
+    changed = owner.patch(url,json=edit)
+    assert changed.status_code == 200
+    assert changed.json()["id"] != aid
+    assert learner.get(url).status_code == 404
+    url = f"{base}/assessments/{changed.json()['id']}"
+    assert learner.get(url).json()["questions"] == ["Second"]
+    q = {"title": "Second", "lines": [], "history": [], "undo": [], "redo": []}
+    work = {"version": 1, "book": 0, "page": 0, "question": 0, "lineId": None,
+            "selection": None, "nextLine": 1,
+            "books": [{"title": "Revised", "pages": [{"title": "Revised", "questions": [q]}]}]}
+    assert learner.put(url, json={"work": work, "revision": 0}).status_code == 200
+    assert owner.patch(url,json=edit).status_code == 409
+    assert owner.delete(url).status_code == 409
+    empty_id = owner.post(base + "/assessments",json=body).json()["id"]
+    empty_url = f"{base}/assessments/{empty_id}"
+    assert learner.get(empty_url).status_code == 200
+    assert owner.delete(empty_url).status_code == 200
+    assert learner.get(empty_url).status_code == 404
+    pdf_id = owner.post(base + "/assessments",json=body).json()["id"]
+    pdf_url = f"{base}/assessments/{pdf_id}"
+    assert learner.get(pdf_url).status_code == 200
+    pdf = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(300, 300)
+    writer.write(pdf)
+    assert learner.put(pdf_url + "/pdf", params={"filename": "draft.pdf"}, content=pdf.getvalue()).status_code == 200
+    assert owner.delete(pdf_url).status_code == 409
+    assert owner.patch(pdf_url,json=edit).status_code == 409
+    aid = owner.post(base + "/assessments",json=body).json()["id"]
+    assert owner.delete(f"{base}/assessments/{aid}").status_code == 200
+    assert learner.get(f"{base}/assessments/{aid}").status_code == 404

@@ -199,6 +199,18 @@ export class VoiceEditor {
       this.choices = [];
       return choice.run();
     }
+    // Ambiguous recognition of a short undo command.
+    // Never execute undo without confirmation.
+    if (/^(?:1[\s,]+2|one[\s,]+two|one[\s,]+2|1[\s,]+two|un do|unto|undo please)$/.test(cmd)) {
+      return this.offer([
+        { label: "Undo", run: () => n.travel("undo") },
+        { label: "Cancel", run: () => "Cancelled." }
+      ], "Did you mean undo? Say option one to undo, or cancel.");
+    }
+
+    if (/^(?:re do|redo please)$/.test(cmd))
+      return n.travel("redo");
+
     if (cmd === "help" || cmd === "commands")
       return "Say list notebooks, open page two, read question, write followed by maths, add text followed by your words, draw triangle A B C, copy line, read selection, undo, review page, or submit notebook. See Command guide for more.";
     if (/^(?:give (?:me )?(?:a |the )?hint|hint|solve|check|simplify|divide both sides|calculate|generate (?:a |the )?solution)\b/.test(cmd))

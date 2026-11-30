@@ -7,7 +7,10 @@ export function escapeText(value: string | number) {
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 const greek: Record<string, string> = { alpha: "α", beta: "β", gamma: "γ", delta: "δ",
-  theta: "θ", lambda: "λ", mu: "μ", nu: "ν", pi: "π", sigma: "σ", phi: "φ", omega: "ω", chi: "χ", infinity: "∞" };
+  theta: "θ", lambda: "λ", mu: "μ", nu: "ν", pi: "π", sigma: "σ", phi: "φ", omega: "ω", chi: "χ", infinity: "∞",
+  epsilon: "ε", zeta: "ζ", eta: "η",
+  iota: "ι", kappa: "κ", xi: "ξ", omicron: "ο",
+  rho: "ρ", tau: "τ", upsilon: "υ", psi: "ψ" };
 const parens = (inner: string) => "<mrow><mo>(</mo>" + inner + "<mo>)</mo></mrow>";
 
 export function mathML(root: MNode, selected?: string | null): string {

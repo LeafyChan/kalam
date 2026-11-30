@@ -258,6 +258,23 @@ function paintClassWorkspace() {
     meta.append(textElement("span", countLabel(related.length, "submission")));
     if (relatedPdfs) meta.append(textElement("span", countLabel(relatedPdfs, "PDF"), "meta-chip"));
     li.append(meta);
+    const controls = document.createElement("div");
+    controls.className = "actions";
+    const edit = button("Edit", () => {
+      $("edit-assessment-title").value = a.title;
+      $("edit-assessment-questions").value = a.questions.join("\n\n");
+      $("edit-assessment-form").dataset.id = a.id;
+      $("edit-assessment-dialog").showModal();
+    });
+    const del = button("Delete", async () => {
+      if (!confirm(`Permanently delete ${a.title}?`)) return;
+      await api(`/assessments/${a.id}`, "DELETE");
+      await refreshDashboard(); return "Assessment deleted.";
+    });
+    edit.disabled = del.disabled = a.attempt_count > 0;
+    controls.append(edit, del);
+    if (a.attempt_count > 0) controls.append(textElement("span", "Saved student work protected", "hint"));
+    li.append(controls);
     return li;
   }));
   $("no-assessments").hidden = assessments.length > 0;
@@ -300,6 +317,16 @@ function paintClassWorkspace() {
   $("no-submissions").hidden = submissions.length > 0;
   $("no-filtered-submissions").hidden = submissions.length === 0 || filtered.length > 0;
 }
+$("edit-assessment-form").onsubmit = e => {
+  e.preventDefault();
+  act(async () => {
+    const id = e.target.dataset.id;
+    const questions = $("edit-assessment-questions").value.split(/\n[ \t]*\n/).map(q => q.trim()).filter(Boolean);
+    await api(`/assessments/${id}`, "PATCH", {title: $("edit-assessment-title").value, questions});
+    $("edit-assessment-dialog").close(); await refreshDashboard(); return "Assessment updated.";
+  });
+};
+$("edit-assessment-cancel").onclick = () => $("edit-assessment-dialog").close();
 function paintDashboard() {
   if (panel === "teacher") return paintClassCards();
   if (panel === "teacher-class") return paintClassWorkspace();

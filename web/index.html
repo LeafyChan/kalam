@@ -130,6 +130,7 @@
       </section>
     </section>
     <section id="student" class="sheet" hidden><p class="context">Student dashboard</p>
+      <p><a class="pdf-action-link primary-link" href="/notebook.html">Open personal notebook</a></p>
       <h1 tabindex="-1">My assessments</h1>
       <form id="join-form"><label>Join a classroom with a code<input id="student-code" required maxlength="40"></label>
         <button>Join classroom</button></form>
@@ -214,4 +215,13 @@
       document.getElementById("status").textContent = "Could not load the classroom editor. Build the engine and reload this page.";
     });
   </script>
+<dialog id="edit-assessment-dialog" aria-labelledby="edit-assessment-heading">
+  <form id="edit-assessment-form">
+    <h2 id="edit-assessment-heading">Edit assessment</h2>
+    <label for="edit-assessment-title">Title</label><input id="edit-assessment-title" required maxlength="180">
+    <label for="edit-assessment-questions">Questions (separate questions with a blank line)</label>
+    <textarea id="edit-assessment-questions" required rows="12" style="width:100%;min-width:min(60vw,30rem)"></textarea>
+    <button type="submit">Save changes</button><button type="button" id="edit-assessment-cancel">Cancel</button>
+  </form>
+</dialog>
 </body></html>

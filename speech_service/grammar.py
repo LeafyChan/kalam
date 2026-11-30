@@ -4,7 +4,7 @@ from itertools import product as combinations
 NUMS = {w: i for i, w in enumerate(("zero one two three four five six seven eight nine ten eleven twelve "
                                    "thirteen fourteen fifteen sixteen seventeen eighteen nineteen").split())}
 TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
-GREEK = {g: "\\" + g for g in "alpha beta gamma delta theta lambda mu nu pi sigma phi omega chi".split()}
+GREEK = {g: "\\" + g for g in "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split()}
 GREEK["infinity"] = "\\infty"
 FUNCS = {"sin": "Sin", "cos": "Cos", "tan": "Tan", "ln": "Ln"}
 FUNC_WORDS = {"Sin": "sine", "Cos": "cosine", "Tan": "tangent", "Ln": "natural log"}
@@ -23,6 +23,18 @@ def is_binary_op(tk, i):
 
 
 def tokens(text):
+    greek_chars = dict(zip(
+        "αβγδεζηθικλμνξοπρστυφχψω",
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split()
+    ))
+    text = "".join(" " + greek_chars[c] + " " if c in greek_chars else c for c in text)
+    text = re.sub(r"\bgreek\s+(?:letter\s+)?(?:fee|fie|phi)\b", "phi", text, flags=re.I)
+    text = re.sub(r"\bgreek\s+(?:letter\s+)?(?:pie|pi)\b", "pi", text, flags=re.I)
+    text = re.sub(
+        r"\bgreek\s+(?:letter\s+)?(" +
+        "|".join(greek_chars.values()) + r")\b",
+        r"\1", text, flags=re.I
+    )
     t = text.strip().rstrip(".?!").replace("²", " squared ").replace("³", " cubed ")
     for char, word in {"≥": "geq", "≤": "leq", "≠": "neq", ">=": "geq", "<=": "leq", "!=": "neq",
                        ">": "gt", "<": "lt", "∞": "infinity", "+": "plus", "-": "minus", "−": "minus", "×": "times",
@@ -668,3 +680,4 @@ def interpret(text):
     except (ValueError, IndexError):
         return {"error": "could not parse", "candidates": []}
     return {"candidates": [{"tree": c, "latex": latex(c), "say": say(c)} for c in cs]}
+GREEK["omicron"] = "o"
