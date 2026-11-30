@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kalam
+      POSTGRES_USER: kalam
+      POSTGRES_PASSWORD: kalam_local_demo
+    volumes:
+      - kalam_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kalam -d kalam"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8143:8143"
+    environment:
+      KALAM_DATABASE_URL: "postgresql://kalam:kalam_local_demo@postgres:5432/kalam"
+      KALAM_STT: "${KALAM_STT:-local}"
+      DEVICE: cpu
+      COMPUTE: int8
+      KALAM_MODEL: /app/models/whisper-base.en
+      KALAM_LLM: "${KALAM_LLM:-}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-2.5-flash}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8143/', timeout=5)"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  kalam_db:
