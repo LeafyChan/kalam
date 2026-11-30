@@ -1,0 +1,14 @@
+natural log of x
+sin of x
+sine x over cosine x
+x subscript one plus x subscript two
+integral from zero to infinity of x squared dx
+sum from i equals one to n of i
+the derivative of x squared
+absolute value of x minus y
+x is greater than or equal to five
+a over b plus c over d
+pi r squared
+matrix two by two row one a b row two c d
+x to the power n plus one
+square root of x squared plus y squared

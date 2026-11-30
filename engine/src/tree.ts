@@ -25,6 +25,19 @@ const OPS: Record<string, string> = {
   Row: "row",
   Blank: "blank",
   Log: "log",
+  Sum: "sum",
+  Derivative: "derivative",
+  Subscript: "subscript",
+  Abs: "abs",
+  Sin: "sin",
+  Cos: "cos",
+  Tan: "tan",
+  Ln: "ln",
+  Greater: "greater",
+  Less: "less",
+  GreaterEqual: "greaterEqual",
+  LessEqual: "lessEqual",
+  NotEqual: "notEqual",
 };
 
 export function fromLegacy(t: Legacy, gen: IdGen): MNode {

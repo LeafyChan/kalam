@@ -25,6 +25,19 @@ export const TYPES: Record<string, TypeDef> = {
   row: { variadic: "column" },
   blank: { slots: [] },
   log: { slots: ["argument"] },
+  sum: { slots: ["body", "index", "lower bound", "upper bound"] },
+  derivative: { slots: ["body", "variable"] },
+  subscript: { slots: ["base", "subscript"] },
+  abs: { slots: ["argument"] },
+  sin: { slots: ["argument"] },
+  cos: { slots: ["argument"] },
+  tan: { slots: ["argument"] },
+  ln: { slots: ["argument"] },
+  greater: { slots: ["left", "right"] },
+  less: { slots: ["left", "right"] },
+  greaterEqual: { slots: ["left", "right"] },
+  lessEqual: { slots: ["left", "right"] },
+  notEqual: { slots: ["left", "right"] },
 };
 
 export function slotName(parent: MNode, index: number): string {

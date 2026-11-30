@@ -7,7 +7,17 @@ import numpy as np
 
 URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 # Spelling hint. Deliberately not a copy of any phrase being tested.
-PROMPT = "Dictated maths and commands: squared, to the power, log, over, new line, erase line, delete all, undo."
+PROMPT = (
+    "Mathematical dictation and notebook editing commands. "
+    "Variables: x, y, z, n, m, i, j, a, b, c, e, t. "
+    "Greek symbols: alpha, beta, gamma, theta, pi, sigma, mu, nu. "
+    "Mathematical vocabulary: numerator, denominator, fraction, "
+    "squared, cubed, exponent, power, integral, derivative, "
+    "summation, infinity, logarithm, sine, cosine, tangent, "
+    "matrix, subscript, brackets, equals, divided by, multiplied by. "
+    "Editing vocabulary: whole, whole expression, whole line, "
+    "select, replace, undo, redo, read, next line, previous line."
+)
 
 
 def to_wav(audio, rate=16000):

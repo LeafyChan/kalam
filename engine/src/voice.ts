@@ -314,6 +314,27 @@ export class VoiceEditor {
       if (!row) throw Error("Select a row or cell first.");
       return describePath(n.line.content.root, row.id) + ". " + say(row);
     }
+    {
+      // Edits that act on the whole current line: "whole divided by 2", "whole squared", ...
+      const w = text
+        .replace(/[.!?,\s]+$/, "")
+        .replace(
+          /^(?:(?:the )?hold)(?=\s+(?:(?:thing|line|expression)\s+)?(?:divided by|over|by|upon|squared|cubed|times|multiplied by|to the power|raised to)\b)/i,
+          "whole"
+        );
+      const WHOLE = "(?:the )?(?:whole(?: thing| line| expression)?|all of (?:that|it)|everything)";
+      let k: RegExpExecArray | null;
+      if ((k = new RegExp(`^(?:(?:divide|put) )?${WHOLE} (?:divided by|over|by|upon) (.+)$`, "i").exec(w)))
+        return this.expression(k[1], operand => n.math({ action: "wrap", kind: "fraction", operand, whole: true }));
+      if ((k = new RegExp(`^${WHOLE} (squared|cubed)$`, "i").exec(w)))
+        return n.math({ action: "wrap", kind: "power", operand: k[1].toLowerCase() === "squared" ? 2 : 3, whole: true });
+      if ((k = new RegExp(`^${WHOLE} (?:to the power(?: of)?|raised to(?: the power)?) (.+)$`, "i").exec(w)))
+        return this.expression(k[1], operand => n.math({ action: "wrap", kind: "power", operand, whole: true }));
+      if (new RegExp(`^(?:square )?root of ${WHOLE}$`, "i").test(w))
+        return n.math({ action: "wrap", kind: "root", whole: true });
+      if ((k = new RegExp(`^${WHOLE} (?:times|multiplied by) (.+)$`, "i").exec(w)))
+        return this.expression(k[1], operand => n.math({ action: "wrap", kind: "multiply", operand, whole: true }));
+    }
     if ((m = /^(?:read|go to|select|change) (.+)$/i.exec(text)))
       return this.target(m[1], node => n.math({ action: "select", target: { id: node.id } }));
     if (this.assessment && !/^(?:write\s|(?:on (?:the )?)?next line\b|therefore\b)/i.test(text))
