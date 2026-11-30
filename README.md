@@ -24,6 +24,8 @@ python -m uvicorn speech_service.server:app --port 8143
 
 Open [the classroom](http://127.0.0.1:8143). Teachers and students use the same server address. Rebuild after editing TypeScript. Typed commands work as soon as the service starts.
 
+The earlier line editor is available at [Legacy notebook](http://127.0.0.1:8143/legacy-notebook.html). For that page, also run `npm --prefix engine run build:web` and `python scripts/fetch_katex.py`.
+
 The optional demo seed writes the generated passwords to `data/demo-logins.json`. Sign in as `ashish` to manage Linear Algebra and Calculus, or `puru.student` to enter both as a student. PostgreSQL data persists in the Compose volume. The local database listens on port 55432 and reads its password from `data/postgres-password.txt`. To use an existing PostgreSQL database, set `KALAM_DATABASE_URL` to its connection string and run the same initialization, import and seed commands. The schema is in [speech_service/schema.sql](speech_service/schema.sql).
 
 For English microphone dictation, the server uses an existing `models/whisper-small` model or the smaller English model at `models/whisper-base.en`. To install the English model once from the repository root, run `python -c "from faster_whisper.utils import download_model; download_model('base.en', output_dir='models/whisper-base.en')"`. You can override the location with `KALAM_MODEL`. The service loads it on the first recording. A CPU setup can use `DEVICE=cpu` and `COMPUTE=int8`. Use localhost or HTTPS for microphone access.

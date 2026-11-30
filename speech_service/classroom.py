@@ -301,7 +301,7 @@ def valid_expression(node, depth=0):
     kind, parts = node.get("type"), node.get("children")
     if not isinstance(kind, str) or not isinstance(parts, list):
         return False
-    arities = {"blank": 0, "negate": 1, "group": 1, "root": 1, "power": 2, "fraction": 2,
+    arities = {"blank": 0, "negate": 1, "group": 1, "root": 1, "log": 1, "power": 2, "fraction": 2,
                "subtract": 2, "equals": 2, "or": 2, "evaluation": 3, "integral": 4}
     if kind in ("number", "symbol"):
         return not parts and type(node.get("value")) in (int, float, str)

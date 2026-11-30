@@ -24,6 +24,7 @@ export const TYPES: Record<string, TypeDef> = {
   matrix: { variadic: "row" },
   row: { variadic: "column" },
   blank: { slots: [] },
+  log: { slots: ["argument"] },
 };
 
 export function slotName(parent: MNode, index: number): string {

@@ -6,6 +6,7 @@ NUMS = {w: i for i, w in enumerate(("zero one two three four five six seven eigh
 TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
 GREEK = {g: "\\" + g for g in "alpha beta gamma delta theta lambda mu nu pi sigma phi omega chi".split()}
 FIX = {"why": "y", "tee": "t", "ex": "x", "new": "nu", "mew": "mu", "kai": "chi"}  # recogniser homophones
+OPS = ("plus", "minus")
 
 
 def tokens(text):
@@ -26,6 +27,9 @@ def tokens(text):
     t = re.sub(r"\b(open|close) parenthes(?:is|es)\b", r"\1 bracket", t)
     t = re.sub(r"\bto the(?: power(?: of)?)?\b", " power ", t)
     t = re.sub(r"\b(?:is )?equals? to\b|\bis equal to\b|\bequal to\b", " equals ", t)
+    t = re.sub(r"\bdivided by\b|\bupon\b", " over ", t)
+    t = re.sub(r"\bto the power of\b", "to the power", t)
+    t = re.sub(r"\blog ?in\b|\blogn\b", "log n", t)
     tk = [FIX.get(w, w) for w in t.split()]
     out = []
     for i, w in enumerate(tk):
@@ -56,7 +60,16 @@ def atom(tk):
         return ["Power", atom(tk[:-1]), 3]
     if "power" in tk:
         i = tk.index("power")
-        return ["Power", atom(tk[:i]), atom(tk[i + 1:])]
+        exponent = tk[i + 1:]
+        if "log" in exponent[1:]:
+            j = exponent.index("log")
+            return ["Multiply", ["Power", atom(tk[:i]), atom(exponent[:j])], atom(exponent[j:])]
+        return ["Power", atom(tk[:i]), atom(exponent)]
+    if "log" in tk:
+        i = tk.index("log")
+        if i:
+            return ["Multiply", atom(tk[:i]), atom(tk[i:])]
+        return ["Log", atom(tk[2:] if tk[1:2] == ["of"] else tk[1:])]
     if len(tk) == 1:
         w = tk[0]
         if isinstance(w, list):
@@ -96,25 +109,125 @@ def sum_(tk):
     return product(tk)
 
 
+def first_op(tk):
+    return next((k for k, w in enumerate(tk) if k > 0 and w in OPS), None)
+
+
+def tail_terms(tk):
+    """['plus','3','minus','y'] -> [('plus',['3']), ('minus',['y'])]"""
+    out, i = [], 0
+    while i < len(tk):
+        if tk[i] not in OPS:
+            raise ValueError("tail")
+        j = i + 1
+        while j < len(tk) and tk[j] not in OPS:
+            j += 1
+        out.append((tk[i], tk[i + 1:j]))
+        i = j
+    return out
+
+
+def chain(base, tail):
+    for op, t in tail:
+        base = ["Add" if op == "plus" else "Subtract", base, product(t)]
+    return base
+
+
+def log_readings(tk):
+    """Other ways to group the words around "log". Each is tk with one part pre-built."""
+    out = []
+    for k, w in enumerate(tk):
+        if w != "log":
+            continue
+        a = k + 2 if tk[k + 1:k + 2] == ["of"] else k + 1  # position of the argument
+        if a >= len(tk):
+            continue
+        after = tk[a + 1:a + 2]
+        # "to the power 2 log n": the whole of "2 log n" may be the exponent
+        if k >= 2 and tk[k - 2] == "power" and after not in (["squared"], ["cubed"]):
+            exponent = ["Multiply", atom(tk[k - 1:k]), ["Log", atom(tk[a:a + 1])]]
+            out.append(tk[:k - 1] + [exponent] + tk[a + 1:])
+        # "log n squared": log(n squared) as well as (log n) squared
+        if after in (["squared"], ["cubed"]):
+            out.append(tk[:k] + [["Log", atom(tk[a:a + 2])]] + tk[a + 2:])
+        # "log n plus 1": log(n + 1) as well as log(n) + 1
+        if after and after[0] in OPS:
+            out.append(tk[:k] + [["Log", sum_(tk[a:])]])
+    return out
+
+
+def whole_power(tk):
+    """"... whole squared" or "... whole to the power E": everything before is the base.
+    Returns None if the phrase has no such part."""
+    for k, w in enumerate(tk):
+        if w not in ("whole", "all"):
+            continue
+        after = tk[k + 1:]
+        if after[:1] in (["squared"], ["cubed"]):
+            power = ["Power", sum_(tk[:k]), 2 if after[0] == "squared" else 3]
+            rest = after[1:]
+            if not rest:
+                return [power]
+            if rest[0] in OPS:
+                return [chain(power, tail_terms(rest))]
+            return [["Multiply", power, atom(rest)]]
+        if after[:1] == ["power"]:
+            base, ex = sum_(tk[:k]), after[1:]
+            out = [["Power", base, sum_(ex)]]
+            op = first_op(ex)
+            if op is not None:  # does "plus ..." belong to the exponent?
+                out.append(chain(["Power", base, atom(ex[:op])], tail_terms(ex[op:])))
+            elif "log" in ex[1:]:  # "2 log n": all exponent, or times log n
+                j = ex.index("log")
+                out.append(["Multiply", ["Power", base, atom(ex[:j])], atom(ex[j:])])
+            return out
+    return None
+
+
 def side(tk):
+    """All valid readings of one side of an equation."""
     if "over" not in tk:
-        return [sum_(tk)]
+        grouped_power = whole_power(tk)
+        if grouped_power:
+            return grouped_power
+        out = [sum_(tk)]
+        for other in log_readings(tk):
+            tree = sum_(other)
+            if tree not in out:
+                out.append(tree)
+        return out
     i = tk.index("over")
     left, right = tk[:i], tk[i + 1:]
-    j = max((k for k, w in enumerate(left) if w in ("plus", "minus")), default=0)
-    k = next((k for k in range(1, len(right)) if right[k] in ("plus", "minus")), len(right))
-
-    def readings(denominator):
-        options = [["Divide", sum_(left), denominator]]
-        if j:
+    whole = False
+    if left and left[-1] in ("whole", "all"):  # "... whole over ..." = everything before is the numerator
+        left, whole = left[:-1], True
+    if not left or not right:
+        raise ValueError("over")
+    dens = []  # (denominator tree, terms added after the fraction)
+    end = next((k for k in range(len(right) - 1) if right[k:k + 2] == ["end", "fraction"]), None)
+    if end is not None:  # explicit scope word: no ambiguity on the right
+        dens.append((sum_(right[:end]), tail_terms(right[end + 2:])))
+    else:
+        k = first_op(right)
+        if k is None:
+            dens.append((sum_(right), []))
+        else:
+            dens.append((product(right[:k]), tail_terms(right[k:])))  # a/b + rest
+            dens.append((sum_(right), []))                        # a/(b + rest)
+    powered = whole_power(left)  # the numerator may itself be "... whole to the power E"
+    numerators = powered or [sum_(left)]
+    j = 0 if powered else max((k for k, w in enumerate(left) if k > 0 and w in OPS), default=0)
+    out = []
+    for den, tail in dens:
+        for num in numerators:
+            out.append(chain(["Divide", num, den], tail))
+            # without a second "whole", the division may belong to the exponent
+            if powered and not whole and num[0] == "Power":
+                out.append(chain(["Power", num[1], ["Divide", num[2], den]], tail))
+        if not whole and j:  # only the last term of the left sits over the denominator
             op = "Add" if left[j] == "plus" else "Subtract"
-            options.append([op, sum_(left[:j]), ["Divide", product(left[j + 1:]), denominator]])
-        return options
-
-    options = readings(sum_(right))
-    if k < len(right):
-        options.extend(sum_([short, *right[k:]]) for short in readings(sum_(right[:k])))
-    return options
+            out.append(chain([op, sum_(left[:j]), ["Divide", product(left[j + 1:]), den]], tail))
+    return out
 
 
 def candidates(tk):
@@ -199,8 +312,13 @@ def latex(n):
             return r"\begin{bmatrix}" + r" \\ ".join(map(latex, a)) + r"\end{bmatrix}"
         if op == "Divide":
             return "\\frac{%s}{%s}" % (latex(a[0]), latex(a[1]))
+        if op == "Log":
+            return "\\log\\left(%s\\right)" % latex(a[0])
         if op == "Power":
-            return "{%s}^{%s}" % (latex(a[0]), latex(a[1]))
+            base = latex(a[0])
+            if isinstance(a[0], list) and a[0][0] == "Log":
+                base = "\\left(%s\\right)" % base
+            return "{%s}^{%s}" % (base, latex(a[1]))
         if op == "Sqrt":
             return "\\sqrt{%s}" % latex(a[0])
         if op == "Add":
@@ -214,6 +332,15 @@ def latex(n):
         if op == "Multiply":
             return "%s\\,%s" % (latex(a[0]), latex(a[1]))
     return GREEK.get(n, str(n))
+
+
+def has_log(n):
+    return isinstance(n, list) and (n[0] == "Log" or any(has_log(c) for c in n[1:]))
+
+
+def grouped(n):
+    """Say where a compound part ends, so two readings do not sound alike."""
+    return f"quantity {say(n)}, end quantity," if isinstance(n, list) else say(n)
 
 
 def say(n):
@@ -236,10 +363,19 @@ def say(n):
             return ", ".join(s)
         if op == "Matrix":
             return "Matrix. " + ". ".join(f"Row {i}: {row}" for i, row in enumerate(s, 1))
+        if op == "Log":
+            return f"log of {grouped(a[0])}"
+        if op == "Power":
+            if isinstance(a[0], list) and a[0][0] in ("Log", "Add", "Subtract"):
+                s[0] = grouped(a[0])
+            if has_log(a[1]):
+                s[1] = grouped(a[1])
         if op == "Divide":
             return f"fraction {s[0]} over {s[1]}"
         if op == "Power":
-            return f"{s[0]} squared" if a[1] == 2 else f"{s[0]} cubed" if a[1] == 3 else f"{s[0]} to the power {s[1]}"
+            if a[1] in (2, 3):
+                return f"{s[0]} {'squared' if a[1] == 2 else 'cubed'}"
+            return f"{s[0]} to the power {s[1]}"
         if op == "Sqrt":
             return f"square root of {s[0]}"
         if op == "Add":

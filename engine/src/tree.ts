@@ -24,6 +24,7 @@ const OPS: Record<string, string> = {
   Matrix: "matrix",
   Row: "row",
   Blank: "blank",
+  Log: "log",
 };
 
 export function fromLegacy(t: Legacy, gen: IdGen): MNode {
@@ -112,4 +113,24 @@ export function replaceNode(root: MNode, id: NodeId, next: MNode): MNode {
     child = { ...parent, children: parent.children.map((c, i) => (i === idx ? replacement : c)) };
   }
   return child;
+}
+// Spoken parts, outermost first. Matches every node whose slot chain ends with
+// the last name and contains the earlier names in order.
+export function findLoose(root: MNode, segs: string[]): MNode[] {
+  const out: MNode[] = [];
+  const want = segs.slice(0, -1);
+  const last = segs[segs.length - 1];
+  const walk = (n: MNode, names: string[]) => {
+    n.children.forEach((c, i) => {
+      const nm = [...names, slotName(n, i)];
+      if (nm[nm.length - 1] === last) {
+        let k = 0;
+        for (const x of nm.slice(0, -1)) if (k < want.length && x === want[k]) k++;
+        if (k === want.length) out.push(c);
+      }
+      walk(c, nm);
+    });
+  };
+  walk(root, []);
+  return out;
 }

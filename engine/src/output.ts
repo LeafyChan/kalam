@@ -21,8 +21,9 @@ export function mathML(root: MNode, selected?: string | null): string {
       case "blank": inner = "<mtext>□</mtext>"; break;
       case "group": inner = parens(c[0]); break;
       case "root": inner = "<msqrt>" + c[0] + "</msqrt>"; break;
+      case "log": inner = "<mi>log</mi>" + parens(c[0]); break;
       case "fraction": inner = "<mfrac>" + c.join("") + "</mfrac>"; break;
-      case "power": inner = "<msup>" + grouped(0, ["add", "subtract", "multiply", "power", "equals"]) + c[1] + "</msup>"; break;
+      case "power": inner = "<msup>" + grouped(0, ["add", "subtract", "multiply", "power", "equals", "log"]) + c[1] + "</msup>"; break;
       case "add": inner = c.map((_, i) => grouped(i, ["equals"])).join("<mo>+</mo>"); break;
       case "subtract": inner = grouped(0, ["equals"]) + "<mo>−</mo>" + grouped(1, ["add", "subtract", "equals"]); break;
       case "equals": inner = c.join("<mo>=</mo>"); break;

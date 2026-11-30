@@ -6,3 +6,5 @@ export * from "./commands.js";
 export * from "./notebook.js";
 export * from "./voice.js";
 export * from "./output.js";
+export * from "./latex.js";
+export { applyNb, emptyNotebook, type Notebook as LineNotebook, type NbCommand, type NbResult } from "./line-notebook.js";

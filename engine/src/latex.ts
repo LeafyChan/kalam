@@ -1,0 +1,44 @@
+import type { MNode } from "./types";
+
+const GREEK = new Set("alpha beta gamma delta theta lambda mu nu pi sigma phi omega chi".split(" "));
+const paren = (s: string) => `\\left(${s}\\right)`;
+
+// The selected node is drawn in a box so a low-vision user can see where they are.
+export function toLatex(n: MNode, selected?: string | null): string {
+  const s = inner(n, selected);
+  return n.id === selected ? `\\boxed{${s}}` : s;
+}
+
+function inner(n: MNode, sel?: string | null): string {
+  const k = n.children.map((c) => toLatex(c, sel));
+  const t = n.children.map((c) => c.type);
+  switch (n.type) {
+    case "number":
+      return String(n.value);
+    case "symbol": {
+      const v = String(n.value);
+      return GREEK.has(v) ? `\\${v}` : v;
+    }
+    case "add":
+      return k.join(" + ");
+    case "subtract":
+      return `${k[0]} - ${t[1] === "add" || t[1] === "subtract" ? paren(k[1]) : k[1]}`;
+    case "multiply":
+      return k.map((x, i) => (t[i] === "add" || t[i] === "subtract" ? paren(x) : x)).join("\\,");
+    case "fraction":
+      return `\\frac{${k[0]}}{${k[1]}}`;
+    case "power": {
+      const wrap = ["add", "subtract", "multiply", "fraction", "power", "equals", "log"].includes(t[0]);
+      return `{${wrap ? paren(k[0]) : k[0]}}^{${k[1]}}`;
+    }
+    case "log":
+      return `\\log${paren(k[0])}`;
+    case "root":
+      return `\\sqrt{${k[0]}}`;
+    case "equals":
+      return `${k[0]} = ${k[1]}`;
+    case "group":
+      return paren(k[0]);
+  }
+  return n.type;
+}
