@@ -16,7 +16,14 @@ export const TYPES: Record<string, TypeDef> = {
   power: { slots: ["base", "exponent"] },
   root: { slots: ["radicand"] },
   equals: { slots: ["left", "right"] },
+  or: { slots: ["left", "right"] },
+  negate: { slots: ["operand"] },
   group: { slots: ["inner"] },
+  integral: { slots: ["body", "variable", "lower bound", "upper bound"] },
+  evaluation: { slots: ["body", "lower bound", "upper bound"] },
+  matrix: { variadic: "row" },
+  row: { variadic: "column" },
+  blank: { slots: [] },
 };
 
 export function slotName(parent: MNode, index: number): string {

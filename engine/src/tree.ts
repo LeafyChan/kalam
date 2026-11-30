@@ -1,5 +1,5 @@
 import type { Legacy, MNode, NodeId } from "./types";
-import { slotName } from "./schema";
+import { slotName, TYPES } from "./schema.js";
 
 export class IdGen {
   constructor(public next = 1) {}
@@ -16,16 +16,39 @@ const OPS: Record<string, string> = {
   Power: "power",
   Sqrt: "root",
   Equals: "equals",
+  Or: "or",
+  Negate: "negate",
+  Group: "group",
+  Integral: "integral",
+  Evaluate: "evaluation",
+  Matrix: "matrix",
+  Row: "row",
+  Blank: "blank",
 };
 
 export function fromLegacy(t: Legacy, gen: IdGen): MNode {
   if (typeof t === "number") return { id: gen.make(), type: "number", value: t, children: [] };
   if (typeof t === "string") return { id: gen.make(), type: "symbol", value: t, children: [] };
   const [op, ...args] = t;
+  if (op === "Literal" && args.length === 1 && typeof args[0] === "string" && /^\d*\.?\d+$/.test(args[0]))
+    return { id: gen.make(), type: "number", value: args[0], children: [] };
+  if (!Object.hasOwn(OPS, op)) throw new Error(`Unknown operator ${op}.`);
   const type = OPS[op];
-  if (!type) throw new Error(`unknown operator ${op}`);
+  const slots = TYPES[type].slots;
+  if ((slots && args.length !== slots.length) ||
+      ((type === "add" || type === "multiply") && args.length < 2)) {
+    throw new Error(`Incorrect number of parts for ${type}.`);
+  }
   const id = gen.make();
   let children = args.map((a) => fromLegacy(a, gen));
+  if (type === "matrix" && (!children.length || children.some(row =>
+    row.type !== "row" || row.children.length !== children[0].children.length))) {
+    throw new Error("A matrix needs equally sized rows.");
+  }
+  if (type === "row" && !children.length) throw new Error("A row needs a cell.");
+  if (type !== "matrix" && children.some(child => child.type === "row")) {
+    throw new Error("Rows belong inside a matrix.");
+  }
   if (type === "add" || type === "multiply") {
     children = children.flatMap((c) => (c.type === type ? c.children : [c]));
   }

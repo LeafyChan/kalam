@@ -24,8 +24,23 @@ export function say(n: MNode): string {
       return `square root of ${s[0]}`;
     case "equals":
       return `${s[0]} equals ${s[1]}`;
+    case "or":
+      return s.join(" or ");
+    case "negate":
+      return "minus " + s[0];
     case "group":
       return `open bracket ${s[0]} close bracket`;
+    case "blank":
+      return "blank";
+    case "integral":
+      return `integral from ${s[2]} to ${s[3]} of ${s[0]}, with respect to ${s[1]}`;
+    case "evaluation":
+      return `${s[0]} evaluated from ${s[1]} to ${s[2]}`;
+    case "matrix":
+      return `${s.length} by ${n.children[0].children.length} matrix. ` +
+        s.map((row, index) => `Row ${index + 1}: ${row}`).join(". ");
+    case "row":
+      return s.join(", ");
   }
   return n.type;
 }

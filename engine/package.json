@@ -3,12 +3,19 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-font.mjs",
     "test": "vitest run",
+    "test:matrix-ui": "node tests/matrix-ui.mjs",
+    "test:classroom-ui": "node tests/classroom-ui.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/node": "*",
+    "playwright-core": "^1.65.1",
     "typescript": "*",
     "vitest": "*"
+  },
+  "dependencies": {
+    "@fontsource/kalam": "^5.3.0"
   }
 }

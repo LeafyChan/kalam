@@ -1,35 +1,54 @@
 import asyncio, os, time
+from functools import lru_cache
+from threading import Lock
 from pathlib import Path
 import numpy as np
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, WebSocket, Body
 from fastapi.staticfiles import StaticFiles
-from faster_whisper import WhisperModel
 from speech_service.grammar import interpret
+from speech_service.classroom import router as classroom
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL = os.environ.get("KALAM_MODEL", str(ROOT / "models/whisper-small"))
+small_model = ROOT / "models/whisper-small"
+default_model = small_model if (small_model / "model.bin").is_file() else ROOT / "models/whisper-base.en"
+MODEL = os.environ.get("KALAM_MODEL", str(default_model))
 DEVICE = os.environ.get("DEVICE", "cuda")
 COMPUTE = os.environ.get("COMPUTE", "float16")
 
 
+@lru_cache(maxsize=1)
 def load():
+    from faster_whisper import WhisperModel
+    def ready(device, compute):
+        model = WhisperModel(MODEL, device=device, compute_type=compute, cpu_threads=8)
+        # CUDA's runtime libraries may load only at the first encoder call.
+        list(model.transcribe(np.zeros(16000, dtype=np.float32), language="en")[0])
+        return model, f"{device}/{compute}"
+
     try:
-        m, used = WhisperModel(MODEL, device=DEVICE, compute_type=COMPUTE), f"{DEVICE}/{COMPUTE}"
+        return ready(DEVICE, COMPUTE)
     except Exception as e:
-        print("GPU load failed, falling back to CPU int8:", e)
-        m, used = WhisperModel(MODEL, device="cpu", compute_type="int8", cpu_threads=8), "cpu/int8"
-    list(m.transcribe(np.zeros(16000, dtype=np.float32), language="en")[0])  # warm-up
-    return m, used
+        if DEVICE == "cpu" and COMPUTE == "int8":
+            raise
+        print("Speech device initialization failed, falling back to CPU int8:", e)
+        return ready("cpu", "int8")
 
 
-model, used = load()
-print("Model ready on", used)
 app = FastAPI()
+app.include_router(classroom)
+model_lock = Lock()
+
+
+@app.post("/api/expression")
+def expression(text: str = Body(embed=True, min_length=1, max_length=1200)):
+    return interpret(text)
 
 
 def asr(audio):
+    with model_lock:
+        model, used = load()
     segs, _ = model.transcribe(audio, language="en", beam_size=1)
-    return " ".join(s.text.strip() for s in segs)
+    return " ".join(s.text.strip() for s in segs), used
 
 
 @app.websocket("/ws")
@@ -49,7 +68,11 @@ async def ws(sock: WebSocket):
                 await sock.send_json({"error": "too short"})
                 continue
             t0 = time.perf_counter()
-            text = await asyncio.to_thread(asr, audio)
+            try:
+                text, used = await asyncio.to_thread(asr, audio)
+            except Exception:
+                await sock.send_json({"error": "Speech recognition is unavailable. Type a command or check the speech model."})
+                continue
             t1 = time.perf_counter()
             out = interpret(text)
             t2 = time.perf_counter()

@@ -1,89 +1,77 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>KALAM speech slice</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="vendor/katex/katex.min.css">
-<style>
-:root{--bg:#fff;--fg:#111;--ac:#0a58ca}
-@media (prefers-color-scheme:dark){:root{--bg:#111;--fg:#f5f5f5;--ac:#6ea8fe}}
-body{background:var(--bg);color:var(--fg);font:20px system-ui;max-width:800px;margin:2rem auto;padding:0 1rem}
-#talk{width:100%;padding:2rem;font-size:1.6rem;border:3px solid var(--ac);background:none;color:var(--fg);border-radius:12px}
-#talk.on{background:var(--ac);color:var(--bg)}
-.c{border:2px solid var(--ac);border-radius:8px;padding:1rem;margin:1rem 0;font-size:1.6rem}
-small{opacity:.85}
-</style></head><body>
-<h1>KALAM speech slice</h1>
-<p>Independent mode: no hints, no solving, no correctness checking.</p>
-<button id="talk" aria-label="Hold to talk. The space bar also works.">Hold to talk (Space)</button>
-<p id="status" role="status" aria-live="polite">Connecting…</p>
-<p>Heard: <b id="heard"></b></p>
-<div id="out" aria-live="polite"></div>
-<p><small id="ms"></small></p>
-<script src="vendor/katex/katex.min.js"></script>
-<script>
-const $ = id => document.getElementById(id);
-const ws = new WebSocket(`ws://${location.host}/ws`);
-let ctx, src, proc, stream, live = false, cands = [];
-const say = t => { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); };
-const cue = f => { const c = new AudioContext(), o = c.createOscillator(); o.frequency.value = f;
-  o.connect(c.destination); o.start(); o.stop(c.currentTime + 0.12); setTimeout(() => c.close(), 400); };
-
-async function start() {
-  if (live) return;
-  live = true; $("talk").classList.add("on"); $("status").textContent = "Listening…";
-  stream ||= await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false } });
-  if (!live) return;
-  ctx = new AudioContext({ sampleRate: 16000 });
-  src = ctx.createMediaStreamSource(stream);
-  proc = ctx.createScriptProcessor(4096, 1, 1);
-  proc.onaudioprocess = e => ws.send(new Float32Array(e.inputBuffer.getChannelData(0)).buffer);
-  src.connect(proc); proc.connect(ctx.destination);
-}
-function stop() {
-  if (!live) return;
-  live = false; $("talk").classList.remove("on");
-  if (proc) { proc.disconnect(); src.disconnect(); ctx.close(); proc = null; }
-  ws.send("end"); $("status").textContent = "Transcribing…";
-}
-function choose(i) {
-  if (cands.length < 2 || !cands[i]) return;
-  cands = [cands[i]]; show(); say("Option selected. " + cands[0].say);
-}
-function show() {
-  $("out").innerHTML = "";
-  cands.forEach((c, k) => {
-    const d = document.createElement("div"); d.className = "c";
-    const l = document.createElement("small");
-    l.textContent = cands.length > 1 ? `Option ${k + 1}: ${c.say}` : c.say;
-    const m = document.createElement("div");
-    katex.render(c.latex, m, { throwOnError: false });
-    d.append(l, m); $("out").append(d);
-  });
-}
-ws.onopen = () => $("status").textContent = "Ready. Hold Space and speak.";
-ws.onclose = () => $("status").textContent = "Disconnected from server.";
-ws.onmessage = ev => {
-  const r = JSON.parse(ev.data);
-  $("heard").textContent = r.transcript || "";
-  if (r.ms) $("ms").textContent = `Server time: speech recognition ${r.ms.asr} ms, parse ${r.ms.parse} ms (${r.device})`;
-  if (r.error) {
-    $("status").textContent = r.error; cue(220);
-    say(r.error === "too short" ? "I did not hear anything." : "I could not understand that. Please try again.");
-    return;
-  }
-  cands = r.candidates; show(); cue(660); $("status").textContent = "Done.";
-  say(cands.length > 1
-    ? "Two readings. " + cands.map((c, k) => `Option ${k + 1}: ${c.say}`).join(". ") + ". Press 1 or 2."
-    : cands[0].say);
-};
-$("talk").addEventListener("mousedown", start);
-$("talk").addEventListener("mouseup", stop);
-$("talk").addEventListener("mouseleave", stop);
-$("talk").addEventListener("touchstart", e => { e.preventDefault(); start(); });
-$("talk").addEventListener("touchend", e => { e.preventDefault(); stop(); });
-addEventListener("keydown", e => {
-  if (e.code === "Space") { e.preventDefault(); if (!e.repeat) start(); }
-  if (e.key === "1") choose(0);
-  if (e.key === "2") choose(1);
-});
-addEventListener("keyup", e => { if (e.code === "Space") { e.preventDefault(); stop(); } });
-</script></body></html>
+<html lang="en"><head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Kalam · Classroom</title>
+  <link rel="stylesheet" href="notebook.css"><link rel="stylesheet" href="classroom.css">
+</head><body>
+  <a class="skip" href="#class-main">Skip to classroom</a>
+  <header><div class="brand"><span class="book-icon" aria-hidden="true"></span>Kalam</div>
+    <div class="header-links"><a href="notebook.html">Personal notebook</a>
+      <span id="account"></span><button id="logout" hidden>Sign out</button></div></header>
+  <main id="class-main" tabindex="-1">
+    <section id="auth" class="sheet narrow" hidden>
+      <p class="context">Classroom</p><h1 id="auth-title">Sign in</h1>
+      <p id="classroom-address" hidden><a href="http://127.0.0.1:8143/">Open the local classroom on port 8143</a></p>
+      <form id="auth-form">
+        <div id="registration" hidden>
+          <label>I am a<select id="role"><option value="student">Student</option><option value="teacher">Teacher</option></select></label>
+          <label>Your name<input id="name" autocomplete="name" maxlength="100"></label>
+          <label id="code-field">Class code<input id="code" maxlength="40"></label>
+        </div>
+        <label>Username<input id="username" required autocomplete="username" maxlength="80"></label>
+        <label>Password<input id="password" required type="password" autocomplete="current-password" maxlength="256"></label>
+        <div class="actions"><button class="primary" id="auth-submit">Sign in</button>
+          <button type="button" id="auth-switch">Create account</button></div>
+      </form>
+    </section>
+    <section id="teacher" hidden>
+      <div class="sheet"><p class="context">Teacher dashboard</p><h1>Your classroom</h1>
+        <p>Students join with class code <strong id="join-code"></strong>.</p></div>
+      <div class="columns"><section class="sheet"><h2>Publish an assessment</h2>
+        <form id="publish-form"><label>Question document<input id="document" type="file" accept=".txt,.docx,.pdf"></label>
+          <p class="hint">Upload a TXT, Word (.docx), or text-based PDF file. Review the questions before publishing.</p>
+          <label>Assessment title<input id="assessment-title" required maxlength="180"></label>
+          <div id="preview"></div><button type="button" id="add-question">Add question</button>
+          <div class="actions"><button class="primary">Publish to class</button></div></form></section>
+        <div><section class="sheet"><h2>Submissions to review</h2><div id="inbox"></div>
+          <button id="refresh-inbox">Refresh submissions</button></section>
+          <section class="sheet"><h2>Published assessments</h2><ol id="published"></ol></section></div>
+      </div>
+    </section>
+    <section id="student" class="sheet" hidden><p class="context">Student dashboard</p>
+      <h1 tabindex="-1">My assessments</h1><p>Say “list assessments”, “open assessment one”, or “read my grades”.</p>
+      <ol id="assignments" class="items"></ol><button data-cmd="refresh dashboard">Refresh dashboard</button>
+    </section>
+    <section id="assessment" class="sheet" hidden>
+      <button data-cmd="back to dashboard">Back to dashboard</button>
+      <h1 id="work-title" tabindex="-1"></h1><p class="context" id="counter"></p><h2 id="question-text"></h2>
+      <div class="actions"><button data-cmd="repeat the question">Repeat the question</button>
+        <button id="previous" data-cmd="previous question">Previous question</button>
+        <button id="next-question" data-cmd="next question">Next question</button></div>
+      <h3>Your answer</h3><div id="answer"></div>
+      <div id="edit-actions" class="actions"><button data-cmd="undo">Undo</button><button data-cmd="redo">Redo</button>
+        <button class="primary" data-cmd="submit assessment">Finish and submit to teacher</button></div>
+      <p id="result"></p>
+    </section>
+    <section id="review" class="sheet" hidden><button id="back-teacher">Back to classroom</button>
+      <p class="context">Submitted work</p><h1 tabindex="-1" id="review-title"></h1><p id="author"></p>
+      <div id="submitted-work"></div><button id="export-work">Download submitted work</button>
+      <form id="grade-form"><h2>Return a grade</h2>
+        <label>Grade out of 100<input id="grade" required type="number" min="0" max="100" step="1"></label>
+        <label>Feedback (optional)<textarea id="feedback" maxlength="4000"></textarea></label>
+        <button class="primary">Return grade to student</button></form>
+    </section>
+    <section id="voice-controls" class="entry" aria-label="Student voice controls" hidden>
+      <div class="voice-bar"><button id="voice" aria-pressed="false">Start voice session</button>
+        <span id="mic-state">Or hold Space to talk.</span></div><p id="voice-tip"></p>
+      <form id="command-form"><label for="command">Type an answer or command</label>
+        <div class="field"><input id="command" autocomplete="off"><button>Run</button></div></form>
+      <p id="heard" hidden></p><div id="options" class="actions"></div>
+    </section>
+    <p id="status" role="status" aria-live="polite" aria-atomic="true">Opening classroom…</p>
+  </main><script type="module">
+    import("./classroom.js").catch(() => {
+      document.getElementById("status").textContent = "Could not load the classroom editor. Build the engine and reload this page.";
+    });
+  </script>
+</body></html>

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kalam · Student notebook</title>
+  <link rel="stylesheet" href="notebook.css">
+</head>
+<body>
+  <a class="skip" href="#command">Skip to command input</a>
+  <header><div class="brand"><span class="book-icon" aria-hidden="true"></span>Kalam</div>
+    <a class="mode" href="/" style="color:inherit">Classroom dashboard</a><span class="mode">Independent homework</span>
+  </header>
+  <main>
+    <aside aria-label="Notebook navigation">
+      <label for="books">Notebook</label><select id="books"></select>
+      <h2>Pages</h2><nav id="pages" aria-label="Pages"></nav>
+      <details id="guide"><summary>Command guide</summary>
+        <h3>Notebook</h3><p>Create notebook Biology · Create page Homework · Add question Describe the cell · Open page two · Read question</p>
+        <h3>Writing</h3><p>Add text followed by your words · Replace a passage with new words · Write x squared plus one · Next line, write x equals two · Label line starting point · Go to line starting point · Copy line · Delete line</p>
+        <h3>Maths</h3><p>Open bracket … close bracket · Square root of x · Write blank · Select numerator · Change the exponent in the numerator to three · Enter · Next · Previous · Go up · Read selection · Insert five · Delete selection · Undo · Redo</p>
+        <h3>Calculus and matrices</h3><p>Write the integral from zero to one of x with respect to x · Select upper bound · Replace with two · Write matrix two by two with entries one two three four · Go to row one column two · Read row</p>
+        <h3>Matrix steps</h3><p>Create a two by two matrix · Enter row one: one, two · Label operation row two minus three times row one · Copy this matrix to the next step · Set row two to zero, two · Compare with the previous step · Select the last change · Make it negative two · Read row two</p>
+        <h3>Diagrams and review</h3><p>Draw triangle A B C · Inspect vertex A · Rename vertex B to D · Where am I · Review page · Submit notebook</p>
+      </details>
+    </aside>
+    <article aria-labelledby="page-title">
+      <div class="page-heading"><p id="page-number"></p><h1 id="page-title">Student notebook</h1></div>
+      <label for="questions">Question</label><select id="questions"></select>
+      <h2 id="prompt"></h2>
+      <div class="working"><h3>Your working</h3><p id="empty">Speak or type a command to add your first line.</p>
+        <ol id="lines" aria-label="Answer lines"></ol>
+        <div id="matrix-tools" hidden>
+          <p id="selection"></p>
+          <div class="actions" role="group" aria-label="Matrix commands">
+            <button data-command="copy this matrix to the next step">Copy to next step</button>
+            <button data-command="compare with the previous step">Compare steps</button>
+            <button data-command="select the last change">Select last change</button>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <button data-command="undo">Undo</button><button data-command="redo">Redo</button>
+        <button data-command="review page">Review page</button>
+        <button data-command="submit notebook">Download submission</button>
+      </div>
+      <section class="entry" aria-label="Notebook commands">
+        <div class="voice-bar"><button type="button" id="voice" aria-pressed="false">Start voice session</button>
+          <span id="mic-state">Or hold Space to talk.</span></div>
+        <form id="form"><label for="command">Type a command</label>
+          <div class="field"><input id="command" autocomplete="off" placeholder="Write x squared plus one"><button>Run</button></div>
+        </form>
+        <p id="heard" hidden></p>
+        <p id="status" role="status" aria-live="polite" aria-atomic="true">Opening notebook…</p>
+        <div id="choices" aria-label="Clarification options"></div>
+      </section>
+    </article>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

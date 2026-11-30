@@ -1,7 +1,6 @@
 import type { Legacy, MNode, NodeId } from "./types";
-import { TYPES } from "./schema";
-import { IdGen, describePath, find, fromLegacy, replaceNode, resolvePath } from "./tree";
-import { say } from "./say";
+import { IdGen, describePath, find, fromLegacy, replaceNode, resolvePath } from "./tree.js";
+import { say } from "./say.js";
 
 export interface Snapshot {
   root: MNode | null;
@@ -24,6 +23,7 @@ export type Command =
   | { action: "select"; target: Target }
   | { action: "move"; direction: "next" | "previous" | "into" | "up" }
   | { action: "replace"; target?: Target; value: Legacy }
+  | { action: "write_row"; row: number; values: Legacy[] }
   | { action: "insert"; value: Legacy }
   | { action: "delete"; target?: Target; confirmed?: boolean }
   | { action: "undo" }
@@ -68,10 +68,19 @@ function announce(root: MNode, node: MNode): string {
 }
 
 export function apply(state: State, cmd: Command): Result {
+  try {
+    return execute(state, cmd);
+  } catch (error) {
+    return fail(state, error instanceof Error ? error.message : "Invalid expression.");
+  }
+}
+
+function execute(state: State, cmd: Command): Result {
   switch (cmd.action) {
     case "dictate_expression": {
       const gen = new IdGen(state.nextId);
       const root = fromLegacy(cmd.tree, gen);
+      if (root.type === "row") return fail(state, "Rows belong inside a matrix.");
       return { state: commit(state, root, root.id, gen.next), say: `Entered: ${say(root)}`, ok: true };
     }
 
@@ -96,11 +105,23 @@ export function apply(state: State, cmd: Command): Result {
       return { state: { ...state, selection: target.id }, say: announce(state.root, target), ok: true };
     }
 
+    case "write_row": {
+      const root = state.root;
+      const row = root?.type === "matrix" && Number.isInteger(cmd.row) ? root.children[cmd.row - 1] : undefined;
+      if (!root || !row) return fail(state, "That row is outside this matrix.");
+      if (cmd.values.length !== row.children.length) return fail(state, `Row ${cmd.row} needs ${row.children.length} entries.`);
+      const gen = new IdGen(state.nextId);
+      const children = cmd.values.map((value, i) => ({ ...fromLegacy(value, gen), id: row.children[i].id }));
+      if (children.some(cell => cell.type === "row")) return fail(state, "A matrix row needs individual entries.");
+      const updated = replaceNode(root, row.id, { ...row, children });
+      return { state: commit(state, updated, row.id, gen.next), say: `Entered row ${cmd.row}.`, ok: true };
+    }
     case "replace": {
       const t = resolve(state, cmd.target);
       if (!t || !state.root) return fail(state, "I could not find that part.");
       const gen = new IdGen(state.nextId);
       const next: MNode = { ...fromLegacy(cmd.value, gen), id: t.id }; // keeps the target's ID
+      if (t.type === "row" || next.type === "row") return fail(state, "Select a matrix cell to replace.");
       const root = replaceNode(state.root, t.id, next);
       return {
         state: commit(state, root, t.id, gen.next),
@@ -112,11 +133,12 @@ export function apply(state: State, cmd: Command): Result {
     case "insert": {
       if (!state.root || !state.selection) return fail(state, "Select a term first.");
       const f = find(state.root, state.selection);
-      if (!f || !f.parent || !TYPES[f.parent.type]?.variadic) {
+      if (!f?.parent || !["add", "multiply"].includes(f.parent.type)) {
         return fail(state, "Select a term of a sum or product first.");
       }
       const gen = new IdGen(state.nextId);
       const fresh = fromLegacy(cmd.value, gen);
+      if (fresh.type === "row") return fail(state, "Rows belong inside a matrix.");
       const kids = [...f.parent.children];
       kids.splice(f.index + 1, 0, fresh);
       const root = replaceNode(state.root, f.parent.id, { ...f.parent, children: kids });
@@ -128,7 +150,7 @@ export function apply(state: State, cmd: Command): Result {
       if (!t || !state.root) return fail(state, "I could not find that part.");
       const f = find(state.root, t.id)!;
       if (!f.parent) return fail(state, "I cannot delete the whole line. Replace it instead.");
-      if (!TYPES[f.parent.type]?.variadic) {
+      if (!["add", "multiply"].includes(f.parent.type)) {
         return fail(state, `A ${f.parent.type} needs its ${describePath(state.root, t.id).split(" of ")[0]}. Replace it instead.`);
       }
       if (!cmd.confirmed) {

@@ -1,0 +1,20 @@
+#class-main{display:block;max-width:71rem}[hidden]{display:none!important}
+.header-links{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}.header-links a{color:white}
+.header-links button{min-height:2.2rem;padding:.25rem .65rem}
+.sheet{background:var(--paper);border:1px solid var(--line);border-radius:.8rem;padding:clamp(1rem,3vw,2.1rem);margin-bottom:1rem}
+.narrow{max-width:30rem;margin:3rem auto 1rem}.context{color:var(--green);font-size:.95rem;font-weight:650;margin:.5rem 0}
+.sheet h2{font:500 1.65rem/1.25 Georgia,serif;margin:.65rem 0 1rem}.sheet h3{margin:1rem 0 .5rem}
+.sheet form label{margin:.85rem 0}.sheet input,.sheet textarea,.sheet select{display:block;width:100%;margin-top:.35rem}
+textarea{font:inherit;padding:.65rem;border-radius:.45rem;border:1px solid var(--line);min-height:5rem;resize:vertical}
+.primary{background:var(--green);color:white;font-weight:650}.primary:hover{background:#174c40}
+.columns{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:1rem}
+.items{padding-left:1.8rem}.items li,.inbox-item{margin:.7rem 0}.items button,.inbox-item button{text-align:left}
+.hint,#voice-tip{color:var(--muted);font-size:.95rem}
+.sheet h1{overflow-wrap:anywhere}.sheet p,.sheet li{overflow-wrap:anywhere;white-space:pre-line}
+.paper{background:repeating-linear-gradient(to bottom,#fffdf5 0 35px,#d9e4de 35px 36px);border:1px solid var(--line);border-inline-start:4px solid #85a08a;padding:.3rem 1rem;min-height:7rem;overflow:auto}
+.paper canvas{display:block;width:100%}.paper .empty{color:var(--muted);padding-top:.5rem}
+.transcript{margin:.7rem 0}.transcript li{margin:.55rem 0}
+#voice-controls{margin:1rem 0}#status{padding:.4rem .2rem}#work-title,#review-title{margin-top:1rem}
+button:disabled{opacity:.55;cursor:default}#grade{max-width:9rem}
+@media(max-width:700px){.columns{grid-template-columns:1fr}.header-links{font-size:.85rem}.narrow{margin:1rem auto}.sheet{padding:1rem}}
+@font-face{font-family:"Kalam Hand";src:url("./build/fonts/kalam.woff2") format("woff2");font-weight:400;font-display:swap}

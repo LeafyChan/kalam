@@ -5,3 +5,6 @@ faster-whisper
 soundfile
 pyyaml
 pytest
+pypdf
+httpx2
+httpx2
