@@ -1,5 +1,5 @@
 import { Notebook, page, question, readWorking } from "./notebook.js";
-import { describePath, find } from "./tree.js";
+import { describePath, find, fromLegacy, IdGen } from "./tree.js";
 import { slotName } from "./schema.js";
 import { say } from "./say.js";
 import type { Legacy, MNode } from "./types.js";
@@ -10,8 +10,26 @@ type Parse = (text: string) => Promise<Candidate[]>;
 type Explain = (question: string, request: string) => Promise<string>;
 interface Choice { label: string; run: () => string | Promise<string> }
 const numbers = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-const number = (s: string) => /^\d+$/.test(s) ? Number(s) : numbers.indexOf(s.toLowerCase());
+const ordinals: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10 };
+const number = (s: string) => /^\d+$/.test(s) ? Number(s) : (ordinals[s.toLowerCase()] ?? numbers.indexOf(s.toLowerCase()));
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+function sameShape(a: MNode, b: MNode): boolean {
+  return a.type === b.type && String(a.value ?? "") === String(b.value ?? "") &&
+    a.children.length === b.children.length &&
+    a.children.every((c, i) => sameShape(c, b.children[i]));
+}
+function findMatchingNodes(root: MNode, probe: MNode): MNode[] {
+  const hits: MNode[] = [];
+  const walk = (node: MNode) => {
+    if (sameShape(node, probe)) hits.push(node);
+    else node.children.forEach(walk);
+  };
+  walk(root);
+  return hits;
+}
+function isMathCandidate(tree: Legacy, source: string): boolean {
+  return Array.isArray(tree) || /^[\d+\-*/^=().,\s]+$/.test(source.trim());
+}
 function locate(items: { title: string }[], name: string) {
   if (/^\d+$/.test(name) && items[number(name) - 1]) return number(name) - 1;
   const exact = items.findIndex(item => same(item.title, name));
@@ -62,7 +80,10 @@ export class VoiceEditor {
     if (part === "whole line") return run(root);
     const cell = /^row (\w+)[, ]+column (\w+)$/.exec(part);
     const numbered = /^(row|column|term|factor) (\w+)$/.exec(part);
-    const slot = numbered ? numbered[1] + " " + number(numbered[2]) : part;
+    const ordinalPart = /^(\w+) (row|column|term|factor)$/.exec(part);
+    const slot = numbered ? numbered[1] + " " + number(numbered[2]) :
+      ordinalPart && number(ordinalPart[1]) > 0 ? ordinalPart[2] + " " + number(ordinalPart[1]) :
+      part === "power" ? "exponent" : part;
     const matches = (scope: MNode) => {
       if (cell) return parts(scope, "row " + number(cell[1])).flatMap(({ node }) =>
         parts(node, "column " + number(cell[2])));
@@ -280,6 +301,82 @@ export class VoiceEditor {
       return n.copyLine();
     }
     if (cmd === "delete line" && n.line) return this.offer([{ label: "Confirm", run: () => { this.pendingNewLine = false; return n.remove(); } }]);
+    const politeCmd = cmd.replace(/^(?:(?:can|could|would) you |please )+/, "").replace(/[, ]+please$/, "")
+      .replace(/^it is (?=(?:that|this|it|all|everything|line \w+|the (?:last |current )?line)\b)/, "erase ");
+    if (/^(?:erase|clear|delete|remove|wipe) (?:all(?: (?:the )?lines| of it)?|everything|the (?:whole )?(?:answer|page|question|canvas))$|^(?:start over|reset answer)$/.test(politeCmd)) {
+      if (!n.lines.length) return "There is nothing to erase.";
+      this.pendingNewLine = false;
+      while (n.lines.length) {
+        n.focus(n.lines.at(-1));
+        n.remove();
+      }
+      return "Erased all lines. Say undo to restore.";
+    }
+    if ((m = /^(?:erase|clear|delete|remove) (?:(?:all|everything) (?:in|on|of) )?(?:the )?(?:line )?(\w+)$/.exec(politeCmd)) &&
+        !["this", "that", "it", "line", "selection", "all", "everything"].includes(m[1])) {
+      const idx = number(m[1]) - 1;
+      const byNum = idx >= 0 ? n.lines[idx] : undefined;
+      const byLabel = n.lines.find(l => same(l.label, m![1]));
+      const lineTarget = byNum ?? byLabel;
+      if (lineTarget && (/line |everything |all /.test(politeCmd) || idx >= 0 && n.line?.content.kind !== "math")) {
+        this.pendingNewLine = false;
+        n.focus(lineTarget);
+        const label = n.lineName(lineTarget);
+        n.remove();
+        return `Erased ${label}. Say undo to restore.`;
+      }
+    }
+    if (/^(?:erase|clear|delete|remove)(?: (?:this|that|it|(?:the |this |current |last )?line))?$|^backspace$/.test(politeCmd)) {
+      if (!n.lines.length) return "There is nothing to erase.";
+      this.pendingNewLine = false;
+      if (!n.line) n.focus(n.lines.at(-1));
+      const label = n.lineName(n.line!);
+      n.remove();
+      return `Erased ${label}. Say undo to restore.`;
+    }
+    if ((m = /^(?:erase|clear|delete|remove)\s+(.+)$/i.exec(politeCmd))) {
+      const what = m[1].trim();
+      if (what === "selection") {
+        if (n.line?.content.kind !== "math") throw Error("Select a mathematics line first.");
+        return n.math({ action: "delete", confirmed: true });
+      }
+      if (n.line?.content.kind === "math") {
+        const root = n.line.content.root;
+        try {
+          return await this.target(what, node => {
+            if (node.id === root.id) { this.pendingNewLine = false; return n.remove(); }
+            return n.math({ action: "delete", target: { id: node.id }, confirmed: true });
+          });
+        } catch {
+          const parsed = await this.parse(what.replace(/^(?:the )/, ""));
+          if (parsed.length) {
+            const probe = fromLegacy(parsed[0].tree, new IdGen());
+            const hits = findMatchingNodes(root, probe);
+            if (hits.length === 1) {
+              if (hits[0].id === root.id) { this.pendingNewLine = false; return n.remove(); }
+              return n.math({ action: "delete", target: { id: hits[0].id }, confirmed: true });
+            }
+            if (hits.length > 1) {
+              return this.offer(hits.map(node => ({
+                label: describePath(root, node.id) + ", " + say(node),
+                run: () => n.math({ action: "delete", target: { id: node.id }, confirmed: true }),
+              })));
+            }
+          }
+        }
+      }
+      if (n.line?.content.kind === "text") {
+        const original = n.line.content.text;
+        const phrase = what.replace(/^passage\s+/i, "");
+        const start = original.toLowerCase().indexOf(phrase.toLowerCase());
+        if (start >= 0) {
+          const changed = (original.slice(0, start) + original.slice(start + phrase.length)).replace(/\s{2,}/g, " ").trim();
+          if (!changed) { this.pendingNewLine = false; return n.remove(); }
+          return n.update({ content: { kind: "text", text: changed } }, "Erased passage");
+        }
+      }
+      throw Error(`I could not find "${what}" to erase. Say erase line, erase everything, or name the part to erase.`);
+    }
     if (cmd === "read line") return n.readLine();
     if ((m = /^(?:add text|write text|add justification|dictate text)\s+(.+)$/is.exec(raw))) {
       this.pendingNewLine = false;
@@ -363,22 +460,28 @@ export class VoiceEditor {
       const body = explicitNext ? explicitNext[1].trim() : raw;
       const bodyText = body.replace(/[.?!]+$/, "").trim();
       const forceNewLine = this.pendingNewLine || !!explicitNext;
-      if (!/^(?:write\s|therefore\b)/i.test(bodyText)) {
-        if (!forceNewLine && n.line?.content.kind === "text") {
-          const combined = n.line.content.text ? n.line.content.text + " " + body : body;
-          return n.update({ content: { kind: "text", text: combined } }, "Continued line");
-        }
-        this.pendingNewLine = false;
-        return n.append({ kind: "text", text: body });
-      }
-      const expression = bodyText.replace(/^(?:write\s+(?:maths?\s+)?|therefore[, ]+)?/i, "");
-      return this.expression(expression, tree => {
+      const writeMath = (tree: Legacy) => {
         if (!forceNewLine && n.line?.content.kind === "math" && !matrixOf(n.line)) {
           return n.math({ action: "replace", target: { id: n.line.content.root.id }, value: tree });
         }
         this.pendingNewLine = false;
         return n.math({ action: "dictate_expression", tree });
-      });
+      };
+      if (/^(?:write\s|therefore\b)/i.test(bodyText)) {
+        const expression = bodyText.replace(/^(?:write\s+(?:maths?\s+)?|therefore[, ]+)?/i, "");
+        return this.expression(expression, writeMath);
+      }
+      const items = await this.parse(bodyText);
+      if (items.length && isMathCandidate(items[0].tree, bodyText)) {
+        if (items.length === 1) return writeMath(items[0].tree);
+        return this.offer(items.map(item => ({ label: item.say, run: () => writeMath(item.tree) })));
+      }
+      if (!forceNewLine && n.line?.content.kind === "text") {
+        const combined = n.line.content.text ? n.line.content.text + " " + body : body;
+        return n.update({ content: { kind: "text", text: combined } }, "Continued line");
+      }
+      this.pendingNewLine = false;
+      return n.append({ kind: "text", text: body });
     }
     const expression = text.replace(/^(?:(?:on (?:the )?)?next line[,.]?\s*)?(?:write\s+(?:maths?\s+)?|therefore[, ]+)?/i, "");
     return this.expression(expression, tree => n.math({ action: "dictate_expression", tree }));

@@ -5,10 +5,6 @@ NUMS = {w: i for i, w in enumerate(("zero one two three four five six seven eigh
                                    "thirteen fourteen fifteen sixteen seventeen eighteen nineteen").split())}
 TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
 GREEK = {g: "\\" + g for g in "alpha beta gamma delta theta lambda mu nu pi sigma phi omega chi".split()}
-<<<<<<< HEAD
-FIX = {"why": "y", "tee": "t", "ex": "x", "new": "nu", "mew": "mu", "kai": "chi",
-       "long": "log", "logarithm": "log", "en": "n"}  # recogniser homophones
-=======
 GREEK["infinity"] = "\\infty"
 FUNCS = {"sin": "Sin", "cos": "Cos", "tan": "Tan", "ln": "Ln"}
 FUNC_WORDS = {"Sin": "sine", "Cos": "cosine", "Tan": "tangent", "Ln": "natural log"}
@@ -16,8 +12,8 @@ RELS = {"geq": "GreaterEqual", "leq": "LessEqual", "gt": "Greater", "lt": "Less"
 REL_WORDS = {"GreaterEqual": "greater than or equal to", "LessEqual": "less than or equal to",
              "Greater": "greater than", "Less": "less than", "NotEqual": "not equal to"}
 REL_TEX = {"GreaterEqual": r"\geq", "LessEqual": r"\leq", "Greater": ">", "Less": "<", "NotEqual": r"\neq"}
-FIX = {"why": "y", "sign": "sin", "cosign": "cos", "tee": "t", "ex": "x", "new": "nu", "mew": "mu", "kai": "chi"}  # recogniser homophones
->>>>>>> origin/main
+FIX = {"why": "y", "sign": "sin", "cosign": "cos", "tee": "t", "ex": "x", "new": "nu", "mew": "mu", "kai": "chi",
+       "long": "log", "logarithm": "log", "en": "n"}  # recogniser homophones
 OPS = ("plus", "minus")
 UNARY_BEFORE = ("power", "times", "log", "of")
 
@@ -45,18 +41,14 @@ def tokens(text):
     t = re.sub(r"\bnegative\b", "minus", t)
     t = re.sub(r"^(?:positive|plus)\s+", "", t)
     t = re.sub(r"\b(open|close) parenthes(?:is|es)\b", r"\1 bracket", t)
-<<<<<<< HEAD
-=======
-    t = re.sub(r"\bto the(?: power(?: of)?)?\b", " power ", t)
     t = re.sub(r"\b(?:is )?(?:greater than or equal to|at least)\b", " geq ", t)
     t = re.sub(r"\b(?:is )?(?:less than or equal to|at most)\b", " leq ", t)
     t = re.sub(r"\b(?:is )?not equal to\b", " neq ", t)
     t = re.sub(r"\b(?:is )?greater than\b", " gt ", t)
     t = re.sub(r"\b(?:is )?less than\b", " lt ", t)
-    t = re.sub(r"\bnatural log(?:arithm)?\b", "ln", t)
+    t = re.sub(r"\bnatural log(?:arithm)?\b", " ln ", t)
     t = re.sub(r"\b(sine|cosine|tangent)\b", lambda m: m[1][:3], t)
     t = re.sub(r"\b(?:absolute value|magnitude|modulus)\b", " abs ", t)
->>>>>>> origin/main
     t = re.sub(r"\b(?:is )?equals? to\b|\bis equal to\b|\bequal to\b", " equals ", t)
     t = re.sub(r"\b(?:raised )?to(?: the)? power(?: of)?\b|\braised to(?: the)?\b|\bto the\b", " power ", t)
     t = re.sub(r"\bdivided by\b|\bupon\b", " over ", t)

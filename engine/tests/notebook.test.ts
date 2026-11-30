@@ -147,4 +147,36 @@ describe("independent notebook workflow", () => {
     await e.command("write maths two");
     expect(e.notebook.lines).toHaveLength(4);
   });
+  it("auto-parses math without prefix and handles erase commands without writing them", async () => {
+    const mathMap: Record<string, Legacy[]> = {
+      "x squared + x + x + 1": [["Add", ["Add", ["Add", ["Power", "x", 2], "x"], "x"], 1]],
+      "1": [1],
+    };
+    const e = new VoiceEditor(
+      new Notebook(),
+      async text => (mathMap[text] ?? []).map(tree => ({ tree, say: JSON.stringify(tree) })),
+      vi.fn(),
+      true,
+    );
+    await e.command("x squared + x + x + 1");
+    expect(e.notebook.lines).toHaveLength(1);
+    expect(e.notebook.lines[0].content.kind).toBe("math");
+    await e.command("erase the second term");
+    expect(e.notebook.lines[0].content.kind === "math" && e.notebook.lines[0].content.root.children).toHaveLength(3);
+    await e.command("erase 1");
+    expect(e.notebook.lines[0].content.kind === "math" && e.notebook.lines[0].content.root.children).toHaveLength(2);
+    await expect(e.command("erase nonexistent thing")).rejects.toThrow("could not find");
+    expect(e.notebook.lines).toHaveLength(1);
+    await e.command("erase everything in one");
+    expect(e.notebook.lines).toHaveLength(0);
+    await e.command("A quick note.");
+    await e.command("it is that");
+    expect(e.notebook.lines).toHaveLength(0);
+    await e.command("Line one.");
+    await e.command("next line");
+    await e.command("Line two.");
+    expect(e.notebook.lines).toHaveLength(2);
+    await e.command("erase everything");
+    expect(e.notebook.lines).toHaveLength(0);
+  });
 });

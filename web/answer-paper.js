@@ -2,24 +2,61 @@ import { readContent } from "./build/notebook.js";
 import { renderContent, renderOperation } from "./build/output.js";
 import { stepHeading, operationNotation } from "./build/matrix.js";
 
+const greek = {
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", theta: "θ", lambda: "λ",
+  mu: "μ", nu: "ν", pi: "π", sigma: "σ", phi: "φ", omega: "ω", chi: "χ", infinity: "∞",
+};
+const superscripts = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻", "−": "⁻", n: "ⁿ" };
+function toSuperscript(text) {
+  return /^[0-9n−-]+$/.test(text) ? [...text].map(c => superscripts[c] ?? c).join("") : null;
+}
 function notation(node) {
   const parts = node.children.map(notation);
+  const types = node.children.map(c => c.type);
+  const wrap = (i, kinds) => kinds.includes(types[i]) ? "(" + parts[i] + ")" : parts[i];
   switch (node.type) {
-    case "number": case "symbol": return String(node.value);
+    case "number": return String(node.value);
+    case "symbol": return Object.hasOwn(greek, node.value) ? greek[node.value] : String(node.value);
     case "blank": return "□";
     case "matrix": return parts.map(row => "[  " + row + "  ]").join("\n");
     case "row": return parts.join("     ");
     case "group": return "(" + parts[0] + ")";
     case "root": return "√(" + parts[0] + ")";
     case "log": return "log(" + parts[0] + ")";
-    case "negate": return "−(" + parts[0] + ")";
-    case "fraction": return "(" + parts[0] + ") / (" + parts[1] + ")";
-    case "power": return "(" + parts[0] + ")^(" + parts[1] + ")";
-    case "subtract": return "(" + parts.join(" − ") + ")";
-    case "add": return "(" + parts.join(" + ") + ")";
-    case "multiply": return parts.join(" · ");
+    case "ln": return "ln(" + parts[0] + ")";
+    case "sin": case "cos": case "tan": return node.type + "(" + parts[0] + ")";
+    case "abs": return "|" + parts[0] + "|";
+    case "negate": return "−" + wrap(0, ["add", "subtract", "equals", "or"]);
+    case "fraction": return wrap(0, ["add", "subtract", "equals", "or"]) + " / " + wrap(1, ["add", "subtract", "multiply", "fraction", "equals", "or"]);
+    case "power": {
+      const base = wrap(0, ["add", "subtract", "multiply", "fraction", "power", "negate", "equals", "log"]);
+      const sup = (types[1] === "number" || types[1] === "symbol" || types[1] === "negate") ? toSuperscript(parts[1]) : null;
+      if (sup) return base + sup;
+      const exp = ["number", "symbol"].includes(types[1]) ? parts[1] : "(" + parts[1] + ")";
+      return base + "^" + exp;
+    }
+    case "subscript": return parts[0] + "_" + parts[1];
+    case "subtract": return parts[0] + " − " + wrap(1, ["add", "subtract", "equals"]);
+    case "add": return parts.join(" + ");
+    case "multiply": {
+      let out = "";
+      for (let i = 0; i < parts.length; i++) {
+        const piece = wrap(i, ["add", "subtract", "equals"]);
+        if (i === 0) { out = piece; continue; }
+        const implicit = types[i - 1] === "number" && ["symbol", "power", "group", "log", "ln", "sin", "cos", "tan", "root", "abs"].includes(types[i]);
+        out += (implicit ? "" : " · ") + piece;
+      }
+      return out;
+    }
     case "equals": return parts.join(" = ");
+    case "greater": return parts.join(" > ");
+    case "less": return parts.join(" < ");
+    case "greaterEqual": return parts.join(" ≥ ");
+    case "lessEqual": return parts.join(" ≤ ");
+    case "notEqual": return parts.join(" ≠ ");
     case "or": return parts.join(" or ");
+    case "derivative": return `d/d${parts[1]}(${parts[0]})`;
+    case "sum": return `Σ [${parts[1]}=${parts[2]}..${parts[3]}] ${parts[0]}`;
     case "integral": return `∫ [${parts[2]}, ${parts[3]}] ${parts[0]} d${parts[1]}`;
     case "evaluation": return `[${parts[0]}] from ${parts[1]} to ${parts[2]}`;
     default: return readContent({ kind: "math", root: node });
