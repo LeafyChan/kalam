@@ -5,8 +5,19 @@ NUMS = {w: i for i, w in enumerate(("zero one two three four five six seven eigh
                                    "thirteen fourteen fifteen sixteen seventeen eighteen nineteen").split())}
 TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
 GREEK = {g: "\\" + g for g in "alpha beta gamma delta theta lambda mu nu pi sigma phi omega chi".split()}
+<<<<<<< HEAD
 FIX = {"why": "y", "tee": "t", "ex": "x", "new": "nu", "mew": "mu", "kai": "chi",
        "long": "log", "logarithm": "log", "en": "n"}  # recogniser homophones
+=======
+GREEK["infinity"] = "\\infty"
+FUNCS = {"sin": "Sin", "cos": "Cos", "tan": "Tan", "ln": "Ln"}
+FUNC_WORDS = {"Sin": "sine", "Cos": "cosine", "Tan": "tangent", "Ln": "natural log"}
+RELS = {"geq": "GreaterEqual", "leq": "LessEqual", "gt": "Greater", "lt": "Less", "neq": "NotEqual"}
+REL_WORDS = {"GreaterEqual": "greater than or equal to", "LessEqual": "less than or equal to",
+             "Greater": "greater than", "Less": "less than", "NotEqual": "not equal to"}
+REL_TEX = {"GreaterEqual": r"\geq", "LessEqual": r"\leq", "Greater": ">", "Less": "<", "NotEqual": r"\neq"}
+FIX = {"why": "y", "sign": "sin", "cosign": "cos", "tee": "t", "ex": "x", "new": "nu", "mew": "mu", "kai": "chi"}  # recogniser homophones
+>>>>>>> origin/main
 OPS = ("plus", "minus")
 UNARY_BEFORE = ("power", "times", "log", "of")
 
@@ -17,11 +28,14 @@ def is_binary_op(tk, i):
 
 def tokens(text):
     t = text.strip().rstrip(".?!").replace("²", " squared ").replace("³", " cubed ")
-    for char, word in {"+": "plus", "-": "minus", "−": "minus", "×": "times",
+    for char, word in {"≥": "geq", "≤": "leq", "≠": "neq", ">=": "geq", "<=": "leq", "!=": "neq",
+                       ">": "gt", "<": "lt", "∞": "infinity", "+": "plus", "-": "minus", "−": "minus", "×": "times",
                        "*": "times", "/": "over", "=": "equals", "^": "power",
                        "(": "open bracket", ")": "close bracket", ",": " "}.items():
         t = t.replace(char, f" {word} ")
     t = re.sub(r"\bcapital ([a-z])\b", lambda m: m[1].upper(), t, flags=re.I)
+    if re.search(r"\bintegral\b", t, re.I):  # "DX" closes an integral, it is not D times X
+        t = re.sub(r"\bD([A-Z])\b", lambda m: "d" + m[1].lower(), t)
     t = re.sub(r"\b[A-Z]{2}\b", lambda m: " times ".join(m[0]), t)
     t = re.sub(r"\b(\d+)([a-zA-Z])\b", r"\1 \2", t)
     # Keep explicitly capitalized variables, including capital I in a derivation.
@@ -31,6 +45,18 @@ def tokens(text):
     t = re.sub(r"\bnegative\b", "minus", t)
     t = re.sub(r"^(?:positive|plus)\s+", "", t)
     t = re.sub(r"\b(open|close) parenthes(?:is|es)\b", r"\1 bracket", t)
+<<<<<<< HEAD
+=======
+    t = re.sub(r"\bto the(?: power(?: of)?)?\b", " power ", t)
+    t = re.sub(r"\b(?:is )?(?:greater than or equal to|at least)\b", " geq ", t)
+    t = re.sub(r"\b(?:is )?(?:less than or equal to|at most)\b", " leq ", t)
+    t = re.sub(r"\b(?:is )?not equal to\b", " neq ", t)
+    t = re.sub(r"\b(?:is )?greater than\b", " gt ", t)
+    t = re.sub(r"\b(?:is )?less than\b", " lt ", t)
+    t = re.sub(r"\bnatural log(?:arithm)?\b", "ln", t)
+    t = re.sub(r"\b(sine|cosine|tangent)\b", lambda m: m[1][:3], t)
+    t = re.sub(r"\b(?:absolute value|magnitude|modulus)\b", " abs ", t)
+>>>>>>> origin/main
     t = re.sub(r"\b(?:is )?equals? to\b|\bis equal to\b|\bequal to\b", " equals ", t)
     t = re.sub(r"\b(?:raised )?to(?: the)? power(?: of)?\b|\braised to(?: the)?\b|\bto the\b", " power ", t)
     t = re.sub(r"\bdivided by\b|\bupon\b", " over ", t)
@@ -51,6 +77,14 @@ def is_num(w):
     return isinstance(w, str) and (w in NUMS or w.isdigit())
 
 
+def is_symbol(w):
+    return isinstance(w, str) and (w in GREEK or (len(w) == 1 and w.isalpha()))
+
+
+def is_func(w):
+    return isinstance(w, str) and w in FUNCS
+
+
 def atom(tk):
     if not tk:
         raise ValueError("empty")
@@ -63,6 +97,16 @@ def atom(tk):
             return ["Multiply", atom(tk[:1]), atom(tk[1:])]
         except ValueError:
             pass
+    if len(tk) >= 2 and is_symbol(tk[0]) and tk[1] not in ("to", "over", "squared", "cubed", "power", "subscript"):
+        try:  # "pi r squared" means pi times (r squared)
+            return ["Multiply", atom(tk[:1]), atom(tk[1:])]
+        except ValueError:
+            pass
+    if "subscript" in tk:
+        i = tk.index("subscript")
+        return ["Subscript", atom(tk[:i]), atom(tk[i + 1:])]
+    if is_func(tk[0]):
+        return [FUNCS[tk[0]], atom(tk[2:] if tk[1:2] == ["of"] else tk[1:])]
     if tk[-1] == "squared":
         return ["Power", atom(tk[:-1]), 2]
     if tk[-1] == "cubed":
@@ -104,6 +148,11 @@ def product(tk):
             raise ValueError("Expected evaluation bounds")
         j = tk.index("to", i + 2)
         return ["Evaluate", product(tk[:i]), atom(tk[i + 2:j]), atom(tk[j + 1:])]
+    if tk.count("over") > 1:
+        raise ValueError("Say end fraction to show where each fraction stops")
+    if "over" in tk:
+        i = tk.index("over")
+        return ["Divide", product(tk[:i]), product(tk[i + 1:])]
     if "times" in tk:
         i = tk.index("times")
         return ["Multiply", atom(tk[:i]), product(tk[i + 1:])]
@@ -198,17 +247,115 @@ def whole_power(tk):
     return None
 
 
+def scope_options(arg):
+    """Where an operator's argument may stop: at the end, or before any later plus or minus."""
+    cuts = [k for k, w in enumerate(arg) if k > 0 and w in OPS]
+    return [(arg, [])] + [(arg[:k], arg[k:]) for k in cuts]
+
+
+def last_open(tk, word):
+    """Last use of an operator word, skipping the one in 'end <word>'."""
+    return max((k for k, w in enumerate(tk) if w == word and tk[k - 1:k] != ["end"]), default=None)
+
+
+def func_readings(tk):
+    """"sin x plus one": the function takes x, or x plus one. "sin x squared" likewise."""
+    out = []
+    for k, w in enumerate(tk):
+        if not is_func(w):
+            continue
+        a = k + 2 if tk[k + 1:k + 2] == ["of"] else k + 1
+        rest = tk[a + 1:]
+        if not rest or any(is_func(x) for x in rest):
+            continue
+        if rest[0] in OPS:
+            out.append(tk[:k] + [[FUNCS[w], sum_(tk[a:])]])
+        elif rest[0] in ("squared", "cubed"):
+            out.append(tk[:k] + [[FUNCS[w], atom(tk[a:a + 2])]] + rest[1:])
+    return out
+
+
+def subscript_readings(tk):
+    """"x subscript i plus one": x with subscript i, then plus one; or subscript i plus one."""
+    out = []
+    for k, w in enumerate(tk):
+        if w == "subscript" and k and tk[k + 2:k + 3] and tk[k + 2] in OPS:
+            rest = tk[k + 3:]
+            if rest and "subscript" not in rest and "over" not in rest:
+                out.append(tk[:k - 1] + [["Subscript", atom(tk[k - 1:k]), sum_(tk[k + 1:])]])
+    return out
+
+
+def sqrt_readings(tk):
+    """"square root of a plus b": the root covers a, or a plus b."""
+    if tk[:3] != ["square", "root", "of"]:
+        return []
+    arg = tk[3:]
+    ops = [k for k, w in enumerate(arg) if k > 0 and w in OPS]
+    out = [chain(["Sqrt", sum_(arg[:k])], tail_terms(arg[k:])) for k in ops]
+    return out + ([["Sqrt", sum_(arg)]] if ops else [])
+
+
+def power_readings(tk):
+    """"x to the power n plus one": the exponent is n, or n plus one."""
+    if "power" not in tk or any(w in tk for w in ("log", "whole", "all", "evaluated")):
+        return []
+    p = tk.index("power")
+    base, ex = tk[:p], tk[p + 1:]
+    if not base or "power" in ex or any(w in OPS for w in base):
+        return []
+    j = max((k for k, w in enumerate(base) if w == "times"), default=None)
+    prefix, last = (base[:j], base[j + 1:]) if j is not None else ([], base)
+    if not last or (j is not None and not prefix):
+        return []
+
+    def build(exponent):  # "x times e to the power ...": the power binds to the last factor only
+        power = ["Power", atom(last), exponent]
+        return ["Multiply", product(prefix), power] if prefix else power
+
+    ks = [k for k, w in enumerate(ex) if k > 0 and w in OPS]
+    return [chain(build(sum_(ex[:k])), tail_terms(ex[k:]))
+            for k in ks[1:] + ([len(ex)] if ks else [])]
+
+
+def multi_over(tk):
+    """Two or more fractions in one expression: "a over b plus c over d"."""
+    marks = [k for k in range(len(tk) - 1) if tk[k:k + 2] == ["end", "fraction"]]
+    flat = [w for k, w in enumerate(tk) if not any(k in (m, m + 1) for m in marks)]
+    out = [sum_(flat)]  # each "over" divides the two terms beside it
+    if not marks:  # a / (b + c / d) is the other way to hear it
+        i = flat.index("over")
+        left, right = flat[:i], flat[i + 1:]
+        if left and not any(w in OPS for w in left[1:]) and first_op(right) is not None:
+            for den in side(right):
+                if den[0] in ("Add", "Subtract"):
+                    alt = ["Divide", product(left), den]
+                    if alt not in out:
+                        out.append(alt)
+    return out
+
+
 def side(tk):
     """All valid readings of one side of an equation."""
+    if tk.count("over") > 1 and "whole" not in tk and "all" not in tk:
+        return multi_over(tk)
     if "over" not in tk:
         grouped_power = whole_power(tk)
         if grouped_power:
             return grouped_power
         out = [sum_(tk)]
-        for other in log_readings(tk):
+        for other in log_readings(tk) + func_readings(tk) + subscript_readings(tk):
             tree = sum_(other)
             if tree not in out:
                 out.append(tree)
+        for reader in (sqrt_readings, power_readings):
+            try:
+                extra = reader(tk)
+            except ValueError:  # the extra reading does not apply; the main one stands
+                continue
+            for tree in extra:
+                if tree not in out:
+                    out.append(tree)
         return out
     i = tk.index("over")
     left, right = tk[:i], tk[i + 1:]
@@ -244,6 +391,19 @@ def side(tk):
     return out
 
 
+def scoped(tk, start, arg, name, build):
+    """Operator with a body: "end <name>" closes it, else the body may stop before a plus or minus."""
+    end = next((k for k in range(len(arg) - 1) if arg[k:k + 2] == ["end", name]), None)
+    options = [(arg[:end], arg[end + 2:])] if end is not None else scope_options(arg)
+    out = []
+    for inner, tail in options:
+        for body in candidates(inner):
+            for tree in candidates(tk[:start] + [build(body)] + tail):
+                if tree not in out:
+                    out.append(tree)
+    return out
+
+
 def candidates(tk):
     if tk[:1] == ["matrix"]:
         if len(tk) < 4 or tk[2] != "by":
@@ -257,6 +417,15 @@ def candidates(tk):
             if len(entries) != rows * cols:
                 raise ValueError("Expected one entry per cell")
             cells = [atom([w]) for w in entries]
+        elif entries[:1] == ["row"]:  # "row one a b row two c d"
+            spoken = []
+            for w in entries:
+                if w == "row":
+                    spoken.append([])
+                spoken[-1].append(w)
+            if len(spoken) != rows or any(len(r) != cols + 2 or atom(r[1:2]) != n for n, r in enumerate(spoken, 1)):
+                raise ValueError("Expected numbered rows of the right size")
+            cells = [atom([w]) for r in spoken for w in r[2:]]
         elif not entries:
             cells = [["Blank"] for _ in range(rows * cols)]
         else:
@@ -291,14 +460,59 @@ def candidates(tk):
             j = bounds.index("to")
             low, high = atom(bounds[1:j]), atom(bounds[j+1:])
         end = next((k for k in range(body+1, len(tk)) if tk[k:k+3] == ["with", "respect", "to"]), -1)
+        if end < 0 and len(tk) > body + 2:  # "... dx" or "... d x" closes the integral
+            last, before = tk[-1], tk[-2]
+            if isinstance(last, str) and re.fullmatch(r"d[a-z]", last):
+                tk = tk[:-1] + ["with", "respect", "to", last[1]]
+            elif before == "d" and is_symbol(last):
+                tk = tk[:-2] + ["with", "respect", "to", last]
+            end = next((k for k in range(body+1, len(tk)) if tk[k:k+3] == ["with", "respect", "to"]), -1)
         if end < 0:
             raise ValueError("Expected with respect to and a variable")
         variable = atom(tk[end+3:end+4])
         return [tree for integrand in candidates(tk[body+1:end])
                 for tree in candidates(tk[:start] + [["Integral", integrand, variable, low, high]] + tk[end+4:])]
+    if "sum" in tk:
+        i = max((k for k, w in enumerate(tk) if w == "sum" and tk[k + 1:k + 2] == ["from"]), default=None)
+        if i is None:
+            raise ValueError("Expected sum from")
+        start = i - 1 if i and tk[i - 1] == "the" else i
+        try:
+            eq = tk.index("equals", i)
+            to = tk.index("to", eq)
+            of = tk.index("of", to)
+        except ValueError:
+            raise ValueError("Expected sum from an index equals a start to an end of ...")
+        index, low, high = atom(tk[i + 2:eq]), atom(tk[eq + 1:to]), atom(tk[to + 1:of])
+        return scoped(tk, start, tk[of + 1:], "sum", lambda body: ["Sum", body, index, low, high])
+    if "abs" in tk:
+        i = last_open(tk, "abs")
+        if i is None:
+            raise ValueError("Expected absolute value of ...")
+        start = i - 1 if i and tk[i - 1] == "the" else i
+        arg = tk[i + 2:] if tk[i + 1:i + 2] == ["of"] else tk[i + 1:]
+        return scoped(tk, start, arg, "abs", lambda body: ["Abs", body])
+    if "derivative" in tk:
+        i = last_open(tk, "derivative")
+        if i is None:
+            raise ValueError("Expected derivative of ...")
+        start = i - 1 if i and tk[i - 1] == "the" else i
+        arg = tk[i + 2:] if tk[i + 1:i + 2] == ["of"] else tk[i + 1:]
+        wrt = next((k for k in range(len(arg) - 2) if arg[k:k + 3] == ["with", "respect", "to"]), None)
+        if wrt is not None:  # the variable closes the derivative: no scope ambiguity
+            if wrt == 0 or len(arg) < wrt + 4:
+                raise ValueError("Expected an expression and a variable")
+            variable, tail = atom(arg[wrt + 3:wrt + 4]), arg[wrt + 4:]
+            return [tree for body in candidates(arg[:wrt])
+                    for tree in candidates(tk[:start] + [["Derivative", body, variable]] + tail)]
+        return scoped(tk, start, arg, "derivative", lambda body: ["Derivative", body, ["Blank"]])
     if "or" in tk:
         i = tk.index("or")
         return [["Or", left, right] for left in candidates(tk[:i]) for right in candidates(tk[i+1:])]
+    rel = [k for k, w in enumerate(tk) if isinstance(w, str) and w in RELS]
+    if rel:
+        i = rel[-1]
+        return [[RELS[tk[i]], l, r] for l in candidates(tk[:i]) for r in side(tk[i + 1:])]
     if "equals" in tk:
         i = len(tk) - 1 - tk[::-1].index("equals")
         return [["Equals", l, r] for l in candidates(tk[:i]) for r in side(tk[i + 1:])]
@@ -320,6 +534,21 @@ def latex(n):
             return r"\int_{%s}^{%s} %s\,d%s" % tuple(latex(a[i]) for i in (2, 3, 0, 1))
         if op == "Evaluate":
             return r"\left[%s\right]_{%s}^{%s}" % tuple(map(latex, a))
+        if op in ("Sin", "Cos", "Tan", "Ln"):
+            return "\\%s\\left(%s\\right)" % (op.lower(), latex(a[0]))
+        if op == "Subscript":
+            return "{%s}_{%s}" % (latex(a[0]), latex(a[1]))
+        if op == "Sum":
+            body = latex(a[0])
+            if isinstance(a[0], list) and a[0][0] in ("Add", "Subtract"):  # keep the two readings visibly different
+                body = r"\left(%s\right)" % body
+            return r"\sum_{%s=%s}^{%s} %s" % (latex(a[1]), latex(a[2]), latex(a[3]), body)
+        if op == "Derivative":
+            return r"\frac{d}{d%s}\left(%s\right)" % (latex(a[1]), latex(a[0]))
+        if op == "Abs":
+            return r"\left|%s\right|" % latex(a[0])
+        if op in REL_TEX:
+            return "%s %s %s" % (latex(a[0]), REL_TEX[op], latex(a[1]))
         if op == "Row":
             return " & ".join(map(latex, a))
         if op == "Matrix":
@@ -379,18 +608,37 @@ def say(n):
             return "Matrix. " + ". ".join(f"Row {i}: {row}" for i, row in enumerate(s, 1))
         if op == "Log":
             return f"log of {grouped(a[0])}"
+        if op in FUNC_WORDS:
+            return f"{FUNC_WORDS[op]} of {grouped(a[0])}"
+        if op == "Subscript":
+            return f"{s[0]} subscript {grouped(a[1])}"
+        if op == "Sum":
+            return f"sum from {s[1]} equals {s[2]} to {s[3]} of {grouped(a[0])}"
+        if op == "Derivative":
+            g = grouped(a[0])
+            if a[1] == ["Blank"]:
+                return f"derivative of {g}"
+            return f"derivative of {g}{' ' if g.endswith(',') else ', '}with respect to {s[1]}"
+        if op == "Abs":
+            return f"absolute value of {grouped(a[0])}"
+        if op in REL_WORDS:
+            return f"{s[0]} {REL_WORDS[op]} {s[1]}"
         if op == "Power":
             if isinstance(a[0], list) and a[0][0] in ("Log", "Add", "Subtract"):
                 s[0] = grouped(a[0])
-            if has_log(a[1]):
+            if has_log(a[1]) or (isinstance(a[1], list) and a[1][0] in ("Add", "Subtract")):
                 s[1] = grouped(a[1])
         if op == "Divide":
+            if isinstance(a[1], list) and a[1][0] in ("Add", "Subtract"):  # a/(b + c) must not sound like a/b + c
+                s[1] = grouped(a[1])
             return f"fraction {s[0]} over {s[1]}"
         if op == "Power":
             if a[1] in (2, 3):
                 return f"{s[0]} {'squared' if a[1] == 2 else 'cubed'}"
             return f"{s[0]} to the power {s[1]}"
         if op == "Sqrt":
+            if isinstance(a[0], list) and a[0][0] in ("Add", "Subtract"):
+                s[0] = grouped(a[0])
             return f"square root of {s[0]}"
         if op == "Add":
             return f"{s[0]} plus {s[1]}"

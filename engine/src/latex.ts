@@ -1,6 +1,6 @@
 import type { MNode } from "./types";
 
-const GREEK = new Set("alpha beta gamma delta theta lambda mu nu pi sigma phi omega chi".split(" "));
+const GREEK = new Set("alpha beta gamma delta theta lambda mu nu pi sigma phi omega chi infinity".split(" "));
 const paren = (s: string) => `\\left(${s}\\right)`;
 
 // The selected node is drawn in a box so a low-vision user can see where they are.
@@ -33,6 +33,29 @@ function inner(n: MNode, sel?: string | null): string {
     }
     case "log":
       return `\\log${paren(k[0])}`;
+    case "sum":
+      return `\\sum_{${k[1]}=${k[2]}}^{${k[3]}} ${t[0] === "add" || t[0] === "subtract" ? paren(k[0]) : k[0]}`;
+    case "derivative":
+      return `\\frac{d}{d${k[1]}}${paren(k[0])}`;
+    case "subscript":
+      return `{${k[0]}}_{${k[1]}}`;
+    case "abs":
+      return `\\left|${k[0]}\\right|`;
+    case "sin":
+    case "cos":
+    case "tan":
+    case "ln":
+      return `\\${n.type}${paren(k[0])}`;
+    case "greater":
+      return `${k[0]} > ${k[1]}`;
+    case "less":
+      return `${k[0]} < ${k[1]}`;
+    case "greaterEqual":
+      return `${k[0]} \\geq ${k[1]}`;
+    case "lessEqual":
+      return `${k[0]} \\leq ${k[1]}`;
+    case "notEqual":
+      return `${k[0]} \\neq ${k[1]}`;
     case "root":
       return `\\sqrt{${k[0]}}`;
     case "equals":

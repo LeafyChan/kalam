@@ -27,6 +27,7 @@ export type Command =
   | { action: "write_row"; row: number; values: Legacy[] }
   | { action: "insert"; value: Legacy }
   | { action: "delete"; target?: Target; confirmed?: boolean }
+  | { action: "wrap"; kind: "fraction" | "power" | "root" | "multiply"; operand?: Legacy; target?: Target; whole?: boolean }
   | { action: "undo" }
   | { action: "redo" }
   | { action: "where_am_i" }
@@ -87,6 +88,26 @@ function execute(state: State, cmd: Command): Result {
       const root = fromLegacy(cmd.tree, gen);
       if (root.type === "row") return fail(state, "Rows belong inside a matrix.");
       return { state: commit(state, root, root.id, gen.next), say: `Entered: ${say(root)}`, ok: true };
+    }
+
+    case "wrap": {
+      // Puts the current line (or the selection, or a named target) inside a new node.
+      // The wrapped node is reused as-is, so every node inside it keeps its ID and shape.
+      if (!state.root) return fail(state, "There is no line to wrap.");
+      const t = cmd.whole ? state.root : cmd.target ? resolve(state, cmd.target) : (resolve(state, undefined) ?? state.root);
+      if (!t) return fail(state, missing(state, cmd.target));
+      if (t.type === "row") return fail(state, "Select a matrix cell or the whole matrix.");
+      const gen = new IdGen(state.nextId);
+      const shapes = {
+        fraction: ["Divide", 0, cmd.operand ?? 1],
+        power: ["Power", 0, cmd.operand ?? 2],
+        root: ["Sqrt", 0],
+        multiply: ["Multiply", 0, cmd.operand ?? 1],
+      } as const;
+      const shell = fromLegacy(shapes[cmd.kind] as unknown as Legacy, gen); // child 0 is a placeholder
+      const wrapped: MNode = { ...shell, children: [t, ...shell.children.slice(1)] };
+      const root = t.id === state.root.id ? wrapped : replaceNode(state.root, t.id, wrapped);
+      return { state: commit(state, root, wrapped.id, gen.next), say: `Now: ${say(wrapped)}`, ok: true };
     }
 
     case "select": {

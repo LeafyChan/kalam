@@ -1,0 +1,15 @@
+x squared plus one => x squared plus 1
+x squared over five => fraction x squared over 5
+x plus one over two => fraction x plus 1 over 2 || x plus fraction 1 over 2
+x squared plus one whole to the power log of n => quantity x squared plus 1, end quantity, to the power quantity log of n, end quantity,
+x to the power log of n => x to the power quantity log of n, end quantity,
+log of n => log of n
+log of x plus one => log of x plus 1 || log of quantity x plus 1, end quantity,
+two x squared plus three x minus five equals zero => 2 x squared plus 3 x minus 5 equals 0
+one over square root of x => fraction 1 over square root of x
+alpha plus beta over gamma => fraction alpha plus beta over gamma || alpha plus fraction beta over gamma
+open bracket x plus one close bracket squared => open bracket x plus 1 close bracket squared
+x plus y whole squared => quantity x plus y, end quantity, squared
+x cubed minus y cubed => x cubed minus y cubed
+x to the power three => x cubed
+e to the power x => e to the power x

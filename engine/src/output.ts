@@ -7,7 +7,7 @@ export function escapeText(value: string | number) {
     .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 const greek: Record<string, string> = { alpha: "α", beta: "β", gamma: "γ", delta: "δ",
-  theta: "θ", lambda: "λ", mu: "μ", nu: "ν", pi: "π", sigma: "σ", phi: "φ", omega: "ω", chi: "χ" };
+  theta: "θ", lambda: "λ", mu: "μ", nu: "ν", pi: "π", sigma: "σ", phi: "φ", omega: "ω", chi: "χ", infinity: "∞" };
 const parens = (inner: string) => "<mrow><mo>(</mo>" + inner + "<mo>)</mo></mrow>";
 
 export function mathML(root: MNode, selected?: string | null): string {
@@ -30,6 +30,43 @@ export function mathML(root: MNode, selected?: string | null): string {
       case "or": inner = c.join("<mtext> or </mtext>"); break;
       case "negate": inner = "<mo>−</mo>" + grouped(0, ["add", "subtract", "equals", "or"]); break;
       case "multiply": inner = c.map((_, i) => grouped(i, ["add", "subtract", "equals"])).join("<mo>·</mo>"); break;
+      case "sum":
+        inner = "<munderover><mo>∑</mo><mrow>" +
+          c[1] + "<mo>=</mo>" + c[2] +
+          "</mrow>" + c[3] + "</munderover>" +
+          grouped(0, ["add", "subtract"]);
+        break;
+      case "derivative":
+        inner = "<mfrac><mi>d</mi><mrow><mi>d</mi>" +
+          c[1] + "</mrow></mfrac>" + parens(c[0]);
+        break;
+      case "subscript":
+        inner = "<msub>" + c[0] + c[1] + "</msub>";
+        break;
+      case "abs":
+        inner = "<mo>|</mo>" + c[0] + "<mo>|</mo>";
+        break;
+      case "sin":
+      case "cos":
+      case "tan":
+      case "ln":
+        inner = "<mi>" + n.type + "</mi>" + parens(c[0]);
+        break;
+      case "greater":
+        inner = c.join("<mo>&gt;</mo>");
+        break;
+      case "less":
+        inner = c.join("<mo>&lt;</mo>");
+        break;
+      case "greaterEqual":
+        inner = c.join("<mo>≥</mo>");
+        break;
+      case "lessEqual":
+        inner = c.join("<mo>≤</mo>");
+        break;
+      case "notEqual":
+        inner = c.join("<mo>≠</mo>");
+        break;
       case "integral": inner = "<msubsup><mo>∫</mo>" + c[2] + c[3] + "</msubsup>" + c[0] + "<mo>d</mo>" + c[1]; break;
       case "evaluation": inner = "<msubsup><mrow><mo>[</mo>" + c[0] + "<mo>]</mo></mrow>" + c[1] + c[2] + "</msubsup>"; break;
       case "row": return "<mtr" + mark(n) + ">" + c.map(x => "<mtd>" + x + "</mtd>").join("") + "</mtr>";

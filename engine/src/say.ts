@@ -18,8 +18,10 @@ export function say(n: MNode): string {
       return `${s[0]} minus ${s[1]}`;
     case "multiply":
       return s.join(" ");
-    case "fraction":
-      return `fraction ${s[0]} over ${s[1]}`;
+    case "fraction": {
+      const g = (c: MNode) => (["add", "subtract"].includes(c.type) ? grouped(c) : say(c));
+      return `fraction ${g(n.children[0])} over ${g(n.children[1])}`;
+    }
     case "power": {
       const e = n.children[1];
       if (["log", "add", "subtract"].includes(n.children[0].type)) s[0] = grouped(n.children[0]);
@@ -40,6 +42,32 @@ export function say(n: MNode): string {
       return `open bracket ${s[0]} close bracket`;
     case "blank":
       return "blank";
+    case "sum":
+      return `sum from ${s[1]} equals ${s[2]} to ${s[3]} of ${grouped(n.children[0])}`;
+    case "derivative":
+      return `derivative of ${grouped(n.children[0])} with respect to ${s[1]}`;
+    case "subscript":
+      return `${s[0]} subscript ${grouped(n.children[1])}`;
+    case "abs":
+      return `absolute value of ${grouped(n.children[0])}`;
+    case "sin":
+      return `sine of ${grouped(n.children[0])}`;
+    case "cos":
+      return `cosine of ${grouped(n.children[0])}`;
+    case "tan":
+      return `tangent of ${grouped(n.children[0])}`;
+    case "ln":
+      return `natural log of ${grouped(n.children[0])}`;
+    case "greater":
+      return `${s[0]} greater than ${s[1]}`;
+    case "less":
+      return `${s[0]} less than ${s[1]}`;
+    case "greaterEqual":
+      return `${s[0]} greater than or equal to ${s[1]}`;
+    case "lessEqual":
+      return `${s[0]} less than or equal to ${s[1]}`;
+    case "notEqual":
+      return `${s[0]} not equal to ${s[1]}`;
     case "integral":
       return `integral from ${s[2]} to ${s[3]} of ${s[0]}, with respect to ${s[1]}`;
     case "evaluation":

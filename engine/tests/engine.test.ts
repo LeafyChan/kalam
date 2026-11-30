@@ -53,7 +53,7 @@ describe("replace and the untouched-nodes invariant", () => {
   it("replaces a leaf with a subtree", () => {
     const s = start(FRAC);
     const r = apply(s, { action: "replace", target: { path: ["denominator"] }, value: ["Add", "a", "b"] });
-    expect(say(r.state.root!)).toBe("fraction x squared over a plus b");
+    expect(say(r.state.root!)).toBe("fraction x squared over quantity a plus b, end quantity,");
   });
   it("fails clearly on a missing target and leaves state alone", () => {
     const s = start(FRAC);
