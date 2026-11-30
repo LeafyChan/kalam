@@ -1,52 +1,26 @@
 import hashlib
 import hmac
 import json
-import os
 import secrets
-import sqlite3
 import time
-from contextlib import closing
-from functools import lru_cache
-from pathlib import Path
+from io import BytesIO
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pypdf import PdfReader
 from pydantic import BaseModel, Field
+from psycopg.types.json import Jsonb
 from starlette.concurrency import run_in_threadpool
 
 from .question_documents import extract_questions
+from .database import connection, create_classroom
 
 router = APIRouter(prefix="/api/classroom")
 COOKIE = "kalam_session"
-
-
-@lru_cache(maxsize=8)
-def initialize(path):
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path)) as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY, name TEXT NOT NULL, username TEXT UNIQUE COLLATE NOCASE NOT NULL,
-                password TEXT NOT NULL, role TEXT NOT NULL, code TEXT UNIQUE, teacher INTEGER REFERENCES users);
-            CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user INTEGER REFERENCES users, expires INTEGER);
-            CREATE TABLE IF NOT EXISTS assessments (
-                id INTEGER PRIMARY KEY, teacher INTEGER NOT NULL REFERENCES users, title TEXT NOT NULL,
-                filename TEXT NOT NULL, questions TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS attempts (
-                assessment INTEGER NOT NULL REFERENCES assessments, student INTEGER NOT NULL REFERENCES users,
-                revision INTEGER NOT NULL DEFAULT 0, work TEXT, submitted INTEGER, grade INTEGER, feedback TEXT NOT NULL DEFAULT '',
-                PRIMARY KEY (assessment,student));
-        """)
-
-
-def connection():
-    path = os.getenv("KALAM_CLASSROOM_DB", str(Path(__file__).resolve().parents[1] / "data/classroom.sqlite"))
-    initialize(path)
-    with closing(sqlite3.connect(path, timeout=10, check_same_thread=False)) as db:
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        with db:
-            yield db
+MAX_SUBMISSION_PDF = 10_000_000
+# Commit the request transaction before the browser receives a successful response.
+request_db = Depends(connection, scope="function")
 
 
 class Login(BaseModel):
@@ -69,9 +43,9 @@ def session_key(request):
     return hashlib.sha256(request.cookies.get(COOKIE, "").encode()).hexdigest()
 
 
-def identity(request: Request, db=Depends(connection)):
-    user = db.execute("""SELECT u.id,u.name,u.role,u.code,u.teacher FROM users u
-        JOIN sessions s ON u.id=s.user WHERE s.token=? AND s.expires>?""",
+def identity(request: Request, db=request_db):
+    user = db.execute("""SELECT u.id,u.name,u.role,u.username FROM users u
+        JOIN sessions s ON u.id=s.user_id WHERE s.token=%s AND s.expires>%s""",
                       (session_key(request), int(time.time()))).fetchone()
     if not user:
         raise HTTPException(401, "Please sign in.")
@@ -92,36 +66,34 @@ def student(user=Depends(identity)):
 
 def sign_in(uid, request, response, db):
     token = secrets.token_urlsafe(32)
-    db.execute("DELETE FROM sessions WHERE expires<=? OR token=?", (int(time.time()), session_key(request)))
-    db.execute("INSERT INTO sessions VALUES(?,?,?)",
+    db.execute("DELETE FROM sessions WHERE expires<=%s OR token=%s", (int(time.time()), session_key(request)))
+    db.execute("INSERT INTO sessions(token,user_id,expires) VALUES(%s,%s,%s)",
                (hashlib.sha256(token.encode()).hexdigest(), uid, int(time.time()) + 604800))
     response.set_cookie(COOKIE, token, max_age=604800, httponly=True, samesite="strict", secure=request.url.scheme == "https")
     return {"ok": True}
 
 
 @router.post("/register", status_code=201)
-def register(body: Registration, request: Request, response: Response, db=Depends(connection)):
+def register(body: Registration, request: Request, response: Response, db=request_db):
     name, username = body.name.strip(), body.username.strip()
     if not name or not username:
         raise HTTPException(422, "Enter a name and username.")
-    owner = None
-    if body.role == "student":
-        owner = db.execute("SELECT id FROM users WHERE code=? AND role='teacher'", (body.code.strip().upper(),)).fetchone()
-        if not owner:
-            raise HTTPException(422, "Check the class code with your teacher.")
     salt = secrets.token_hex(16)
-    try:
-        uid = db.execute("INSERT INTO users(name,username,password,role,code,teacher) VALUES(?,?,?,?,?,?)",
-                         (name, username, salt + ":" + password_hash(body.password, salt), body.role,
-                          None if owner else secrets.token_hex(5).upper(), owner["id"] if owner else None)).lastrowid
-    except sqlite3.IntegrityError:
+    row = db.execute("""INSERT INTO users(name,username,password,role) VALUES(%s,%s,%s,%s)
+        ON CONFLICT DO NOTHING RETURNING id""", (name, username, salt + ":" + password_hash(body.password, salt), body.role)).fetchone()
+    if not row:
         raise HTTPException(409, "That username is already in use.")
+    uid = row["id"]
+    if body.role == "teacher":
+        create_classroom(db, uid, name + "'s classroom")
+    elif body.code.strip():
+        join_by_code(db, body.code, uid)
     return sign_in(uid, request, response, db)
 
 
 @router.post("/login")
-def login(body: Login, request: Request, response: Response, db=Depends(connection)):
-    user = db.execute("SELECT id,password FROM users WHERE username=?", (body.username.strip(),)).fetchone()
+def login(body: Login, request: Request, response: Response, db=request_db):
+    user = db.execute("SELECT id,password FROM users WHERE lower(username)=lower(%s)", (body.username.strip(),)).fetchone()
     salt, stored = user["password"].split(":") if user else ("00" * 16, "")
     if not hmac.compare_digest(password_hash(body.password, salt), stored):
         raise HTTPException(401, "Check your username and password.")
@@ -134,8 +106,8 @@ def me(user=Depends(identity)):
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response, db=Depends(connection)):
-    db.execute("DELETE FROM sessions WHERE token=?", (session_key(request),))
+def logout(request: Request, response: Response, db=request_db):
+    db.execute("DELETE FROM sessions WHERE token=%s", (session_key(request),))
     response.delete_cookie(COOKIE)
     return {"ok": True}
 
@@ -156,51 +128,165 @@ async def import_document(filename: str, request: Request, user=Depends(teacher)
     return {"questions": questions}
 
 
+class RoomName(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class JoinCode(BaseModel):
+    code: str = Field(min_length=1, max_length=40)
+
+
+class StudentLogin(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+
+
+def owned(db, cid, teacher_id):
+    if not db.execute("SELECT id FROM classrooms WHERE id=%s AND teacher_id=%s", (cid, teacher_id)).fetchone():
+        raise HTTPException(404, "Classroom unavailable.")
+
+
+def enroll(db, cid, sid, via, actor):
+    return bool(db.execute("""INSERT INTO enrollments(classroom_id,student_id,joined_via,added_by_user_id)
+        VALUES(%s,%s,%s,%s) ON CONFLICT(classroom_id,student_id) DO NOTHING""", (cid, sid, via, actor)).rowcount)
+
+
+def join_by_code(db, code, sid):
+    room = db.execute("SELECT id,name FROM classrooms WHERE join_code=%s", (code.strip().upper(),)).fetchone()
+    if not room:
+        raise HTTPException(422, "Check the class code with your teacher.")
+    return {**room, "added": enroll(db, room["id"], sid, "code", sid)}
+
+
+@router.post("/rooms", status_code=201)
+def new_room(body: RoomName, user=Depends(teacher), db=request_db):
+    if not body.name.strip():
+        raise HTTPException(422, "Enter a classroom name.")
+    return create_classroom(db, user["id"], body.name.strip())
+
+
+@router.post("/rooms/join")
+def join_room(body: JoinCode, user=Depends(student), db=request_db):
+    return join_by_code(db, body.code, user["id"])
+
+
+@router.post("/rooms/{cid}/students")
+def add_student(cid: int, body: StudentLogin, user=Depends(teacher), db=request_db):
+    owned(db, cid, user["id"])
+    member = db.execute("SELECT id,name FROM users WHERE lower(username)=lower(%s) AND role='student'",
+                        (body.username.strip(),)).fetchone()
+    if not member:
+        raise HTTPException(404, "No student account has that username.")
+    return {**member, "added": enroll(db, cid, member["id"], "teacher", user["id"])}
+
+
 class Assessment(BaseModel):
+    classroom_id: int = Field(gt=0)
     title: str = Field(min_length=1, max_length=180)
     filename: str = Field(max_length=255)
     questions: list[str] = Field(min_length=1, max_length=100)
 
 
 @router.post("/assessments", status_code=201)
-def publish(body: Assessment, user=Depends(teacher), db=Depends(connection)):
+def publish(body: Assessment, user=Depends(teacher), db=request_db):
+    owned(db, body.classroom_id, user["id"])
     questions = [q.strip() for q in body.questions]
     if not body.title.strip() or any(not q or len(q) > 16000 for q in questions):
         raise HTTPException(422, "Give the assessment a title and each question 1 to 16,000 characters.")
-    aid = db.execute("INSERT INTO assessments(teacher,title,filename,questions) VALUES(?,?,?,?)",
-                     (user["id"], body.title.strip(), body.filename, json.dumps(questions))).lastrowid
-    return {"id": aid}
+    return db.execute("INSERT INTO assessments(classroom_id,title,filename,questions) VALUES(%s,%s,%s,%s) RETURNING id",
+                      (body.classroom_id, body.title.strip(), body.filename, Jsonb(questions))).fetchone()
 
 
 @router.get("/dashboard")
-def dashboard(user=Depends(identity), db=Depends(connection)):
+def dashboard(user=Depends(identity), db=request_db):
     if user["role"] == "teacher":
-        assignments = db.execute("SELECT id,title,filename FROM assessments WHERE teacher=? ORDER BY id", (user["id"],))
-        inbox = db.execute("""SELECT a.id assessment,a.title,u.name,u.id student,t.grade,t.submitted FROM attempts t
+        rooms = db.execute("SELECT id,name,join_code FROM classrooms WHERE teacher_id=%s ORDER BY id", (user["id"],)).fetchall()
+        roster = db.execute("""SELECT e.classroom_id,u.id,u.name,u.username FROM enrollments e JOIN users u ON u.id=e.student_id
+            JOIN classrooms c ON c.id=e.classroom_id WHERE c.teacher_id=%s ORDER BY u.name,u.id""", (user["id"],)).fetchall()
+        assignments = db.execute("""SELECT a.id,a.title,a.filename,a.classroom_id FROM assessments a JOIN classrooms c
+            ON c.id=a.classroom_id WHERE c.teacher_id=%s ORDER BY a.id""", (user["id"],))
+        inbox = db.execute("""SELECT a.id assessment,a.classroom_id,a.title,u.name,u.id student,t.grade,t.submitted,p.filename pdf_name
+            FROM attempts t LEFT JOIN attempt_pdfs p USING(assessment,student)
             JOIN assessments a ON a.id=t.assessment JOIN users u ON u.id=t.student
-            WHERE a.teacher=? AND t.submitted IS NOT NULL ORDER BY t.submitted DESC,u.name""", (user["id"],))
-        return {"assessments": list(map(dict, assignments)), "submissions": list(map(dict, inbox))}
-    items = db.execute("""SELECT a.id,a.title,t.revision,t.submitted,t.grade,t.feedback FROM assessments a
-        LEFT JOIN attempts t ON t.assessment=a.id AND t.student=? WHERE a.teacher=? ORDER BY a.id""",
-                       (user["id"], user["teacher"]))
-    return {"assessments": list(map(dict, items))}
+            JOIN classrooms c ON c.id=a.classroom_id WHERE c.teacher_id=%s AND t.submitted IS NOT NULL
+            ORDER BY t.submitted DESC,u.name""", (user["id"],))
+        return {"rooms": rooms, "roster": roster, "assessments": assignments.fetchall(), "submissions": inbox.fetchall()}
+    rooms = db.execute("""SELECT c.id,c.name,u.name teacher FROM classrooms c JOIN enrollments e ON e.classroom_id=c.id
+        JOIN users u ON u.id=c.teacher_id WHERE e.student_id=%s ORDER BY c.id""", (user["id"],)).fetchall()
+    items = db.execute("""SELECT a.id,a.title,c.name classroom,a.classroom_id,t.revision,t.submitted,t.grade,t.feedback
+        FROM assessments a JOIN classrooms c ON c.id=a.classroom_id JOIN enrollments e ON e.classroom_id=c.id
+        LEFT JOIN attempts t ON t.assessment=a.id AND t.student=e.student_id WHERE e.student_id=%s ORDER BY a.id""",
+                       (user["id"],))
+    return {"rooms": rooms, "assessments": items.fetchall()}
 
 
-def assigned(db, aid, owner):
-    item = db.execute("SELECT * FROM assessments WHERE id=? AND teacher=?", (aid, owner)).fetchone()
+def assigned(db, aid, student_id):
+    item = db.execute("""SELECT a.* FROM assessments a JOIN enrollments e ON e.classroom_id=a.classroom_id
+        WHERE a.id=%s AND e.student_id=%s""", (aid, student_id)).fetchone()
     if not item:
         raise HTTPException(404, "Assessment unavailable.")
     return item
 
 
 @router.get("/assessments/{aid}")
-def open_assessment(aid: int, user=Depends(student), db=Depends(connection)):
-    item = assigned(db, aid, user["teacher"])
-    db.execute("INSERT OR IGNORE INTO attempts(assessment,student) VALUES(?,?)", (aid, user["id"]))
-    attempt = dict(db.execute("SELECT revision,work,submitted,grade,feedback FROM attempts WHERE assessment=? AND student=?",
-                              (aid, user["id"])).fetchone())
-    attempt["work"] = json.loads(attempt["work"]) if attempt["work"] else None
-    return {**attempt, "id": aid, "title": item["title"], "questions": json.loads(item["questions"])}
+def open_assessment(aid: int, user=Depends(student), db=request_db):
+    item = assigned(db, aid, user["id"])
+    db.execute("INSERT INTO attempts(assessment,student) VALUES(%s,%s) ON CONFLICT DO NOTHING", (aid, user["id"]))
+    attempt = db.execute("""SELECT t.revision,t.work,t.submitted,t.grade,t.feedback,p.filename pdf_name FROM attempts t
+        LEFT JOIN attempt_pdfs p USING(assessment,student) WHERE t.assessment=%s AND t.student=%s""",
+                         (aid, user["id"])).fetchone()
+    return {**attempt, "id": aid, "title": item["title"], "questions": item["questions"]}
+
+
+def lock_draft(db, aid, sid):
+    attempt = db.execute("SELECT submitted FROM attempts WHERE assessment=%s AND student=%s FOR UPDATE",
+                         (aid, sid)).fetchone()
+    if not attempt or attempt["submitted"] is not None:
+        raise HTTPException(409, "Open an unsubmitted assessment to change its PDF.")
+
+
+def validate_submission_pdf(data):
+    if not data.startswith(b"%PDF-"):
+        raise ValueError("Missing PDF header")
+    reader = PdfReader(BytesIO(data))
+    if reader.is_encrypted or not reader.pages:
+        raise ValueError("Choose a readable PDF with at least one page")
+
+
+@router.put("/assessments/{aid}/pdf")
+async def upload_submission_pdf(aid: int, filename: str, request: Request, user=Depends(student), db=request_db):
+    sid = user["id"]
+    await run_in_threadpool(assigned, db, aid, sid)
+    if not 4 < len(filename) <= 255 or not filename.lower().endswith(".pdf") or any(
+        char in "/\\" or ord(char) < 32 for char in filename
+    ):
+        raise HTTPException(422, "Choose a PDF with a valid filename.")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_SUBMISSION_PDF:
+            raise HTTPException(413, "Choose a PDF no larger than 10 MB.")
+        data.extend(chunk)
+    try:
+        await run_in_threadpool(validate_submission_pdf, data)
+    except Exception as exc:
+        raise HTTPException(422, "Choose a readable PDF with at least one page and no password.") from exc
+
+    def store():
+        lock_draft(db, aid, sid)
+        db.execute("""INSERT INTO attempt_pdfs(assessment,student,filename,pdf) VALUES(%s,%s,%s,%s)
+            ON CONFLICT(assessment,student) DO UPDATE SET filename=excluded.filename,pdf=excluded.pdf""",
+                   (aid, sid, filename, data))
+
+    await run_in_threadpool(store)
+    return {"pdf_name": filename}
+
+
+@router.delete("/assessments/{aid}/pdf")
+def remove_submission_pdf(aid: int, user=Depends(student), db=request_db):
+    sid = user["id"]
+    assigned(db, aid, sid)
+    lock_draft(db, aid, sid)
+    db.execute("DELETE FROM attempt_pdfs WHERE assessment=%s AND student=%s", (aid, sid))
+    return {"pdf_name": None}
 
 
 class Save(BaseModel):
@@ -259,8 +345,8 @@ def valid_question(q):
 
 
 @router.put("/assessments/{aid}")
-def save(aid: int, body: Save, user=Depends(student), db=Depends(connection)):
-    item = assigned(db, aid, user["teacher"])
+def save(aid: int, body: Save, user=Depends(student), db=request_db):
+    item = assigned(db, aid, user["id"])
     try:
         work = json.dumps(body.work, ensure_ascii=False, allow_nan=False)
     except (ValueError, RecursionError):
@@ -273,38 +359,56 @@ def save(aid: int, body: Save, user=Depends(student), db=Depends(connection)):
         questions = page["questions"]
         valid = (body.work["version"] == 1 and body.work["book"] == body.work["page"] == 0
                  and 0 <= body.work["question"] < len(questions) and book["title"] == item["title"]
-                 and [q["title"] for q in questions] == json.loads(item["questions"])
+                 and [q["title"] for q in questions] == item["questions"]
                  and type(body.work.get("nextLine")) is int and body.work["nextLine"] > 0
                  and all(valid_question(q) for q in questions))
     except (KeyError, TypeError, ValueError, IndexError):
         valid = False
     if not valid:
         raise HTTPException(422, "The response must match the published questions.")
-    updated = db.execute("""UPDATE attempts SET work=?,revision=revision+1,submitted=?
-        WHERE assessment=? AND student=? AND revision=? AND submitted IS NULL""",
-                         (work, int(time.time()) if body.complete else None, aid, user["id"], body.revision))
+    updated = db.execute("""UPDATE attempts SET work=%s,revision=revision+1,submitted=%s
+        WHERE assessment=%s AND student=%s AND revision=%s AND submitted IS NULL""",
+                         (Jsonb(body.work), int(time.time()) if body.complete else None, aid, user["id"], body.revision))
     if not updated.rowcount:
         # A repeated completion after a lost response returns the original receipt.
-        prior = db.execute("SELECT revision,work,submitted FROM attempts WHERE assessment=? AND student=?", (aid, user["id"])).fetchone()
-        if body.complete and prior and prior["submitted"] and prior["work"] == work:
+        prior = db.execute("SELECT revision,work,submitted FROM attempts WHERE assessment=%s AND student=%s", (aid, user["id"])).fetchone()
+        if body.complete and prior and prior["submitted"] and prior["work"] == body.work:
             return {"revision": prior["revision"]}
         raise HTTPException(409, "This attempt has changed. Reopen the assessment to load the saved version.")
     return {"revision": body.revision + 1}
 
 
 def submitted(db, aid, sid, owner):
-    assigned(db, aid, owner)
-    row = db.execute("""SELECT t.*,u.name FROM attempts t JOIN users u ON u.id=t.student
-        WHERE assessment=? AND student=? AND submitted IS NOT NULL""", (aid, sid)).fetchone()
+    row = db.execute("""SELECT t.*,u.name,p.filename pdf_name FROM attempts t
+        LEFT JOIN attempt_pdfs p USING(assessment,student) JOIN users u ON u.id=t.student
+        JOIN assessments a ON a.id=t.assessment JOIN classrooms c ON c.id=a.classroom_id
+        WHERE t.assessment=%s AND t.student=%s AND c.teacher_id=%s AND submitted IS NOT NULL""", (aid, sid, owner)).fetchone()
     if not row:
         raise HTTPException(404, "Submission unavailable.")
     return row
 
 
 @router.get("/assessments/{aid}/submissions/{sid}")
-def review(aid: int, sid: int, user=Depends(teacher), db=Depends(connection)):
+def review(aid: int, sid: int, user=Depends(teacher), db=request_db):
     row = submitted(db, aid, sid, user["id"])
-    return {"name": row["name"], "work": json.loads(row["work"]), "grade": row["grade"], "feedback": row["feedback"]}
+    return {key: row[key] for key in ("name", "work", "grade", "feedback", "pdf_name")}
+
+
+@router.get("/assessments/{aid}/submissions/{sid}/pdf")
+def download_submission_pdf(aid: int, sid: int, inline: bool = False, user=Depends(teacher), db=request_db):
+    row = db.execute("""SELECT p.filename,p.pdf FROM attempt_pdfs p
+        JOIN attempts t USING(assessment,student) JOIN assessments a ON a.id=t.assessment
+        JOIN classrooms c ON c.id=a.classroom_id
+        WHERE p.assessment=%s AND p.student=%s AND c.teacher_id=%s AND t.submitted IS NOT NULL""",
+                     (aid, sid, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404, "Submitted PDF unavailable.")
+    disposition = "inline" if inline else "attachment"
+    return Response(row["pdf"], media_type="application/pdf", headers={
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''" + quote(row["filename"], safe=""),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    })
 
 
 class Grade(BaseModel):
@@ -313,8 +417,8 @@ class Grade(BaseModel):
 
 
 @router.put("/assessments/{aid}/submissions/{sid}/grade")
-def grade(aid: int, sid: int, body: Grade, user=Depends(teacher), db=Depends(connection)):
+def grade(aid: int, sid: int, body: Grade, user=Depends(teacher), db=request_db):
     submitted(db, aid, sid, user["id"])
-    db.execute("UPDATE attempts SET grade=?, feedback=? WHERE assessment=? AND student=?",
+    db.execute("UPDATE attempts SET grade=%s, feedback=%s WHERE assessment=%s AND student=%s",
                (body.grade, body.feedback.strip(), aid, sid))
     return {"ok": True}

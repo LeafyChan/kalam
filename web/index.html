@@ -16,7 +16,7 @@
         <div id="registration" hidden>
           <label>I am a<select id="role"><option value="student">Student</option><option value="teacher">Teacher</option></select></label>
           <label>Your name<input id="name" autocomplete="name" maxlength="100"></label>
-          <label id="code-field">Class code<input id="code" maxlength="40"></label>
+          <label id="code-field">Class code (optional)<input id="code" maxlength="40"></label>
         </div>
         <label>Username<input id="username" required autocomplete="username" maxlength="80"></label>
         <label>Password<input id="password" required type="password" autocomplete="current-password" maxlength="256"></label>
@@ -24,22 +24,118 @@
           <button type="button" id="auth-switch">Create account</button></div>
       </form>
     </section>
-    <section id="teacher" hidden>
-      <div class="sheet"><p class="context">Teacher dashboard</p><h1>Your classroom</h1>
-        <p>Students join with class code <strong id="join-code"></strong>.</p></div>
-      <div class="columns"><section class="sheet"><h2>Publish an assessment</h2>
-        <form id="publish-form"><label>Question document<input id="document" type="file" accept=".txt,.docx,.pdf"></label>
-          <p class="hint">Upload a TXT, Word (.docx), or text-based PDF file. Review the questions before publishing.</p>
-          <label>Assessment title<input id="assessment-title" required maxlength="180"></label>
-          <div id="preview"></div><button type="button" id="add-question">Add question</button>
-          <div class="actions"><button class="primary">Publish to class</button></div></form></section>
-        <div><section class="sheet"><h2>Submissions to review</h2><div id="inbox"></div>
-          <button id="refresh-inbox">Refresh submissions</button></section>
-          <section class="sheet"><h2>Published assessments</h2><ol id="published"></ol></section></div>
+    <section id="teacher" aria-labelledby="classes-title" hidden>
+      <div class="teacher-heading">
+        <div>
+          <p class="context">Teacher portal</p>
+          <h1 id="classes-title" tabindex="-1">Your classes</h1>
+          <p class="hint teacher-subtitle">Open a classroom to upload assessments, access student PDFs, and manage your roster.</p>
+        </div>
+        <button id="new-room" class="primary" type="button"><span aria-hidden="true">+</span> New class</button>
       </div>
+      <ul id="class-cards" class="class-grid"></ul>
+      <p id="no-classes" class="hint" hidden>Create a class to start posting assessments and inviting students.</p>
+      <dialog id="new-room-dialog" aria-labelledby="new-room-title" aria-describedby="new-room-error">
+        <h2 id="new-room-title">Create a class</h2>
+        <p class="hint dialog-subtitle">Each class gets its own join code, assessments, submissions, and student roster.</p>
+        <form id="new-room-form">
+          <label>Class name<input id="room-name" placeholder="e.g. Linear Algebra · Section A" maxlength="120" required autofocus></label>
+          <p id="new-room-error" role="alert"></p>
+          <div class="actions"><button id="cancel-room" type="button">Cancel</button>
+            <button class="primary">Create class</button></div>
+        </form>
+      </dialog>
+    </section>
+    <section id="teacher-class" aria-labelledby="class-title" hidden>
+      <div class="class-topbar">
+        <button id="back-classes" class="class-back" type="button"><span aria-hidden="true">←</span> All classes</button>
+        <nav class="class-sections" aria-label="Classroom sections">
+          <button type="button" data-class-section="classwork" aria-pressed="true" aria-controls="classwork">Assessments</button>
+          <button type="button" data-class-section="submissions" aria-pressed="false" aria-controls="submissions">Submissions</button>
+          <button type="button" data-class-section="class-people" aria-pressed="false" aria-controls="class-people">Students</button>
+        </nav>
+      </div>
+      <div id="class-banner" class="class-banner">
+        <div class="class-banner-main">
+          <p id="class-teacher" class="class-banner-kicker"></p>
+          <h1 id="class-title" tabindex="-1"></h1>
+        </div>
+        <div class="class-code-box">
+          <span class="class-code">Class code <strong id="join-code"></strong></span>
+          <button id="copy-code" class="code-copy" type="button">Copy code</button>
+        </div>
+      </div>
+      <div class="class-metrics" aria-label="Classroom overview">
+        <button type="button" class="metric-card" data-jump-section="class-people">
+          <span class="metric-value" id="metric-students">0</span>
+          <span class="metric-label">Students</span>
+        </button>
+        <button type="button" class="metric-card" data-jump-section="classwork">
+          <span class="metric-value" id="metric-assessments">0</span>
+          <span class="metric-label">Assessments</span>
+        </button>
+        <button type="button" class="metric-card" data-jump-section="submissions" data-jump-filter="all">
+          <span class="metric-value" id="metric-submissions">0</span>
+          <span class="metric-label">Submissions</span>
+        </button>
+        <button type="button" class="metric-card metric-highlight" data-jump-section="submissions" data-jump-filter="pdf">
+          <span class="metric-value" id="metric-pdfs">0</span>
+          <span class="metric-label">Student PDFs</span>
+        </button>
+      </div>
+      <div id="classwork" class="columns"><section class="sheet"><h2>Upload &amp; publish an assessment</h2>
+        <form id="publish-form">
+          <div class="upload-zone">
+            <label>Question document<input id="document" type="file" accept=".txt,.docx,.pdf"></label>
+            <p class="hint">Upload a TXT, Word (.docx), or text-based PDF file. Numbered questions are split automatically so you can review them before publishing.</p>
+          </div>
+          <label>Assessment title<input id="assessment-title" placeholder="e.g. Midterm Review" required maxlength="180"></label>
+          <div id="preview"></div>
+          <div class="actions"><button type="button" id="add-question"><span aria-hidden="true">+</span> Add question</button>
+            <button class="primary">Publish to class</button></div></form></section>
+        <section class="sheet"><h2>Published assessments</h2><ul id="published" class="class-list assessment-list"></ul>
+          <p id="no-assessments" class="hint">No assessments published yet.</p></section>
+      </div>
+      <section id="submissions" class="sheet" hidden>
+        <div class="section-heading">
+          <div>
+            <h2>Submissions &amp; student PDFs</h2>
+            <p class="hint section-subtitle">Review handwritten work, open or download student PDFs, and return grades.</p>
+          </div>
+          <button id="refresh-inbox" type="button">Refresh submissions</button>
+        </div>
+        <div class="filter-bar" role="group" aria-label="Filter submissions">
+          <button type="button" data-submission-filter="all" aria-pressed="true">All submissions</button>
+          <button type="button" data-submission-filter="pdf" aria-pressed="false">With student PDF</button>
+          <button type="button" data-submission-filter="ungraded" aria-pressed="false">Awaiting grade</button>
+        </div>
+        <ul id="inbox" class="class-list submission-list"></ul>
+        <p id="no-submissions" class="hint">No submissions yet.</p>
+        <p id="no-filtered-submissions" class="hint" hidden>No submissions match this filter.</p>
+      </section>
+      <section id="class-people" class="sheet" hidden>
+        <div class="people-block">
+          <h2>Teacher</h2>
+          <div id="people-teacher" class="person-row"></div>
+        </div>
+        <div class="people-block">
+          <div class="section-heading">
+            <h2>Class roster</h2>
+            <span class="hint">Share code <strong id="roster-join-code"></strong> or add by username</span>
+          </div>
+          <ul id="roster" class="class-list people-list"></ul>
+          <p id="no-students" class="hint">No students enrolled yet.</p>
+          <form id="add-member-form" class="inline-add-form"><label>Student username<input id="member-login" placeholder="Enter student username" required maxlength="80"></label>
+            <button class="primary">Add student to classroom</button></form>
+        </div>
+      </section>
     </section>
     <section id="student" class="sheet" hidden><p class="context">Student dashboard</p>
-      <h1 tabindex="-1">My assessments</h1><p>Say “list assessments”, “open assessment one”, or “read my grades”.</p>
+      <h1 tabindex="-1">My assessments</h1>
+      <form id="join-form"><label>Join a classroom with a code<input id="student-code" required maxlength="40"></label>
+        <button>Join classroom</button></form>
+      <label for="student-room">Show assessments for</label><select id="student-room"></select>
+      <p>Say “list classrooms”, “open classroom one”, “list assessments”, or “read my grades”.</p>
       <ol id="assignments" class="items"></ol><button data-cmd="refresh dashboard">Refresh dashboard</button>
     </section>
     <section id="assessment" class="sheet" hidden>
@@ -48,13 +144,32 @@
       <div class="actions"><button data-cmd="repeat the question">Repeat the question</button>
         <button id="previous" data-cmd="previous question">Previous question</button>
         <button id="next-question" data-cmd="next question">Next question</button></div>
-      <h3>Your answer</h3><div id="answer"></div>
+      <h3>Your answer</h3><p id="cell-selection"></p><div id="answer"></div>
+      <section id="student-pdf" class="pdf-panel" aria-labelledby="student-pdf-title">
+        <h3 id="student-pdf-title">PDF attachment</h3>
+        <p id="pdf-state"></p>
+        <form id="upload-pdf-form">
+          <label>Attach a PDF (optional)<input id="student-pdf-file" type="file" accept=".pdf,application/pdf" required aria-describedby="pdf-hint"></label>
+          <p id="pdf-hint" class="hint">Up to 10 MB. Your teacher receives it when you submit.</p>
+          <div class="actions"><button>Attach PDF</button><button id="remove-pdf" type="button" hidden>Remove PDF</button></div>
+        </form>
+      </section>
       <div id="edit-actions" class="actions"><button data-cmd="undo">Undo</button><button data-cmd="redo">Redo</button>
         <button class="primary" data-cmd="submit assessment">Finish and submit to teacher</button></div>
       <p id="result"></p>
     </section>
     <section id="review" class="sheet" hidden><button id="back-teacher">Back to classroom</button>
       <p class="context">Submitted work</p><h1 tabindex="-1" id="review-title"></h1><p id="author"></p>
+      <div id="review-pdf" class="review-pdf-card" hidden>
+        <div class="review-pdf-meta">
+          <span class="pdf-pill" aria-hidden="true">PDF</span>
+          <span id="review-pdf-name" class="review-pdf-filename"></span>
+        </div>
+        <div class="review-pdf-actions">
+          <a id="review-pdf-view" class="pdf-action-link" target="_blank" rel="noopener">View PDF</a>
+          <a id="review-pdf-link" class="pdf-action-link primary-link">Download student PDF</a>
+        </div>
+      </div>
       <div id="submitted-work"></div><button id="export-work">Download submitted work</button>
       <form id="grade-form"><h2>Return a grade</h2>
         <label>Grade out of 100<input id="grade" required type="number" min="0" max="100" step="1"></label>
